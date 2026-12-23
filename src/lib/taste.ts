@@ -76,12 +76,21 @@ export async function hideCard(id: string, title: string, summary: string, tags:
   const ids = await hiddenIds();
   if (ids.includes(id)) return;
   ids.push(id);
-  await setSetting("hiddenIds", JSON.stringify(ids.slice(-200)));
+  const kept = ids.slice(-200);
+  for (const dropped of ids.slice(0, Math.max(0, ids.length - kept.length))) {
+    await setSetting(`hiddenTitle:${dropped}`, "");
+    await setSetting(`hiddenTokens:${dropped}`, "");
+    await setSetting(`hiddenTags:${dropped}`, "");
+  }
+  await setSetting("hiddenIds", JSON.stringify(kept));
   const learned = tasteTokens(`${title} ${summary}`);
   const tokens = await muteTokens();
   for (const token of learned) {
     tokens[token] = (tokens[token] || 0) + 1;
   }
+  const ranked = Object.entries(tokens).sort((a, b) => b[1] - a[1]).slice(0, 400);
+  for (const key of Object.keys(tokens)) delete tokens[key];
+  for (const [key, count] of ranked) tokens[key] = count;
   const learnedTags = [...new Set(tags)].slice(0, 4);
   const tagCounts = await muteTags();
   for (const tag of learnedTags) {

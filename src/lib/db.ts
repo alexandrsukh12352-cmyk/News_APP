@@ -207,7 +207,7 @@ export async function publicSettings(): Promise<PublicSettings> {
   const key = (await getSetting("apiKey")) || envValue("NEWS_AI_API_KEY");
   return {
     provider: ((await getSetting("provider")) || "openai") as ProviderId,
-    baseUrl: (await getSetting("baseUrl")) || envValue("NEWS_AI_BASE_URL"),
+    baseUrl: "",
     model: (await getSetting("model")) || "gpt-4.1-mini",
     hasKey: key.length > 0,
     keyHint: key ? `••••${key.slice(-4)}` : "",

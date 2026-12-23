@@ -68,7 +68,7 @@ async function feed(url: URL) {
       (await listSources()).filter((source) => source.shelf === "interest").map((source) => source.id),
     );
     if (articles.length === 0 || (url.searchParams.get("shelf") === "interests" && !articles.some((article) => interestIds.has(article.sourceId)))) {
-      await refreshFeeds();
+      if (await takeLimit("refresh", 2, 60_000)) await refreshFeeds();
     }
     const filters: FeedFilters = {
       recency: (url.searchParams.get("recency") as Recency) || "today",
@@ -132,6 +132,9 @@ async function translate() {
 }
 
 async function hidePost(request: Request) {
+  if (!(await takeLimit("hide", 30, 60_000))) {
+    return limitResponse("Скрывать новости можно чуть позже.");
+  }
   try {
     const body = (await request.json()) as { id?: string; title?: string; summary?: string; tags?: string[] };
     if (!body.id || body.id.length > 80) return Response.json({ error: "Новость не указана" }, { status: 400 });
@@ -171,13 +174,11 @@ async function settingsPost(request: Request) {
       removeSourceId?: string;
     };
 
-    if (body.provider) await setSetting("provider", body.provider);
-    if (body.baseUrl !== undefined) {
-      if (body.baseUrl) {
-        const checked = await assertPublicUrl(body.baseUrl);
-        if (checked.protocol !== "https:") throw new Error("Адрес API должен начинаться с https");
-      }
-      await setSetting("baseUrl", body.baseUrl);
+    if (body.provider) {
+      const allowed = new Set(["openai", "anthropic", "google", "xai", "openrouter", "deepseek"]);
+      if (!allowed.has(body.provider)) throw new Error("Выберите сервис из списка");
+      await setSetting("provider", body.provider);
+      await setSetting("baseUrl", "");
     }
     if (body.model) await setSetting("model", body.model.slice(0, 80));
     if (body.apiKey) await setSetting("apiKey", body.apiKey.trim());
@@ -235,7 +236,8 @@ async function settingsPost(request: Request) {
       message.includes("недоступен") ||
       message.includes("Некорректный") ||
       message.includes("Разрешены") ||
-      message.includes("достаточно");
+      message.includes("достаточно") ||
+      message.includes("списка");
     return Response.json({ error: message }, { status: invalid ? 400 : 500 });
   }
 }

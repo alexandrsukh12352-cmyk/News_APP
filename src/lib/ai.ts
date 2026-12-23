@@ -8,13 +8,8 @@ export class MissingKeyError extends Error {
   }
 }
 
-function endpoint(provider: ProviderId, baseUrl: string): string {
-  if (baseUrl) {
-    const checked = new URL(baseUrl);
-    if (checked.protocol !== "https:") throw new Error("Адрес API должен начинаться с https");
-    return baseUrl.replace(/\/$/, "");
-  }
-  if (provider === "openai") return "https://api.openai.com/v1";
+function endpoint(provider: ProviderId): string {
+  if (provider === "openai" || provider === "custom") return "https://api.openai.com/v1";
   if (provider === "xai") return "https://api.x.ai/v1";
   if (provider === "openrouter") return "https://openrouter.ai/api/v1";
   if (provider === "google") return "https://generativelanguage.googleapis.com/v1beta/openai";
@@ -56,7 +51,7 @@ export async function completeChat(options: {
     options.complexity === "brief" ? 500 : options.complexity === "deep" ? 2200 : 1200;
 
   if (provider === "anthropic") {
-    const target = await assertPublicUrl(`${endpoint("anthropic", settings.baseUrl)}/messages`);
+    const target = await assertPublicUrl(`${endpoint("anthropic")}/messages`);
     const response = await outboundFetch(target.toString(), {
       method: "POST",
       redirect: "error",
@@ -83,7 +78,7 @@ export async function completeChat(options: {
     return data.content?.map((part) => part.text || "").join("\n").trim() || "";
   }
 
-  const target = await assertPublicUrl(`${endpoint(provider, settings.baseUrl)}/chat/completions`);
+  const target = await assertPublicUrl(`${endpoint(provider)}/chat/completions`);
   const response = await outboundFetch(target.toString(), {
     method: "POST",
     redirect: "error",

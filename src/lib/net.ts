@@ -103,6 +103,11 @@ export async function outboundFetch(
     return response;
   }
 
+  if (typeof window === "undefined") {
+    const { pinnedFetch } = await import("@/lib/fetch-node");
+    return pinnedFetch(url, init, timeoutMs, isPrivateIp);
+  }
+
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {

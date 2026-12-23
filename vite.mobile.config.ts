@@ -18,6 +18,10 @@ export default defineConfig({
         replacement: path.resolve(__dirname, "src/lib/dns-browser.ts"),
       },
       {
+        find: "@/lib/fetch-node",
+        replacement: path.resolve(__dirname, "src/lib/fetch-browser.ts"),
+      },
+      {
         find: "@/lib/data-key-node",
         replacement: path.resolve(__dirname, "src/lib/data-key-browser.ts"),
       },

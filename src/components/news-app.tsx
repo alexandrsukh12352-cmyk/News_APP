@@ -992,8 +992,9 @@ function SettingsPanel({
   onSaved: (settings: PublicSettings) => void;
   embedded?: boolean;
 }) {
-  const [provider, setProvider] = useState(settings.provider);
-  const [baseUrl, setBaseUrl] = useState(settings.baseUrl);
+  const [provider, setProvider] = useState<PublicSettings["provider"]>(
+    settings.provider === "custom" ? "openai" : settings.provider,
+  );
   const [model, setModel] = useState(settings.model);
   const [apiKey, setApiKey] = useState("");
   const [aiButton, setAiButton] = useState(settings.aiButton);
@@ -1014,7 +1015,6 @@ function SettingsPanel({
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         provider,
-        baseUrl,
         model,
         apiKey: apiKey || undefined,
         aiButton,
@@ -1077,10 +1077,7 @@ function SettingsPanel({
           <option value="xai">xAI</option>
           <option value="openrouter">OpenRouter</option>
           <option value="deepseek">DeepSeek</option>
-          <option value="custom">Свой адрес, совместимый с OpenAI</option>
         </select>
-        <Label>Адрес API, если нужен свой</Label>
-        <Input value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://api.openai.com/v1" />
         <Label>Модель</Label>
         <Input value={model} onChange={(event) => setModel(event.target.value)} />
         <Label>Ключ API {settings.hasKey ? `(сохранён ${settings.keyHint})` : ""}</Label>
