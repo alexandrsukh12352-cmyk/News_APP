@@ -19,6 +19,7 @@ export interface RefreshResult {
   added: number;
   sources: { id: string; name: string; ok: boolean; count: number; error?: string }[];
   translated: number;
+  translationError?: string;
 }
 
 export async function refreshFeeds(): Promise<RefreshResult> {
@@ -35,15 +36,26 @@ async function runRefresh(): Promise<RefreshResult> {
   const report: RefreshResult["sources"] = [];
   let added = 0;
 
-  for (const source of sources) {
-    try {
-      let items;
+  const loaded = await Promise.all(
+    sources.map(async (source) => {
       try {
-        items = await loadFeed(source.feedUrl);
+        try {
+          return { source, items: await loadFeed(source.feedUrl) };
+        } catch (error) {
+          if (!source.fallbackUrl) throw error;
+          return { source, items: await loadFeed(source.fallbackUrl) };
+        }
       } catch (error) {
-        if (!source.fallbackUrl) throw error;
-        items = await loadFeed(source.fallbackUrl);
+        return { source, error };
       }
+    }),
+  );
+
+  for (const entry of loaded) {
+    const source = entry.source;
+    try {
+      if (!entry.items) throw entry.error;
+      const items = entry.items;
       let count = 0;
       for (const item of items.slice(0, 40)) {
         const id = hashId(`${source.id}|${item.url}`);
@@ -95,26 +107,60 @@ async function runRefresh(): Promise<RefreshResult> {
   const clustered = clusterArticles(await listArticles());
   for (const article of clustered) await upsertArticle(article);
 
-  let translated = 0;
-  if (await secretKey()) {
-    const pending = (await listArticles())
-      .filter((article) => article.language !== "ru" && !article.titleRu)
-      .slice(0, 12);
-    for (const article of pending) {
-      try {
-        article.titleRu = await translateToRussian(article.title);
-        if (article.summary) {
-          article.summaryRu = await translateToRussian(article.summary);
-        }
-        await upsertArticle(article);
-        translated += 1;
-      } catch {
-        break;
-      }
-    }
+  const translation = await translatePending(24);
+  return { added, sources: report, translated: translation.translated, translationError: translation.error };
+}
+
+function needsTranslation(article: ArticleRecord): boolean {
+  if (article.language === "ru") return false;
+  if (!article.titleRu) return true;
+  if (article.summary && !article.summaryRu) return true;
+  return false;
+}
+
+export async function translatePending(limit = 12): Promise<{
+  translated: number;
+  pending: number;
+  error: string;
+}> {
+  if (!(await secretKey())) {
+    const pending = (await listArticles()).filter(needsTranslation).length;
+    return { translated: 0, pending, error: "" };
   }
 
-  return { added, sources: report, translated };
+  const queue = (await listArticles()).filter(needsTranslation);
+  let translated = 0;
+  let error = "";
+  const batch = queue.slice(0, limit);
+
+  for (let index = 0; index < batch.length; index += 3) {
+    const slice = batch.slice(index, index + 3);
+    const results = await Promise.all(
+      slice.map(async (article) => {
+        try {
+          if (!article.titleRu) article.titleRu = await translateToRussian(article.title);
+          if (article.summary && !article.summaryRu) {
+            article.summaryRu = await translateToRussian(article.summary);
+          }
+          await upsertArticle(article);
+          return { ok: true, error: "" };
+        } catch (caught) {
+          return {
+            ok: false,
+            error: caught instanceof Error ? caught.message : "Перевод не получился",
+          };
+        }
+      }),
+    );
+    for (const result of results) {
+      if (result.ok) translated += 1;
+      else if (!error) error = result.error;
+    }
+    if (error && translated === 0) break;
+  }
+
+  const pending = (await listArticles()).filter(needsTranslation).length;
+  return { translated, pending, error };
 }
 
 function inRecency(iso: string, filters: FeedFilters): boolean {

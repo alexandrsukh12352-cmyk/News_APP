@@ -1,0 +1,467 @@
+import { fetchArticleBody } from "./article";
+import { completeChat, MissingKeyError, PROJECT_SYSTEM, translateToRussian } from "./ai";
+import { differenceNotes } from "./cluster";
+import {
+  addMessage,
+  createThread,
+  deleteSource,
+  getArticle,
+  listArticles,
+  listMessages,
+  listSources,
+  listThreads,
+  markViewed,
+  publicSettings,
+  saveSource,
+  secretKey,
+  setSetting,
+  upsertArticle,
+} from "./db";
+import { assertPublicUrl } from "./net";
+import { buildCards, refreshFeeds, translatePending } from "./pipeline";
+import { searchNews, searchScience } from "./research";
+import { hashId } from "./text";
+import type {
+  AgentMode,
+  Complexity,
+  Country,
+  FeedFilters,
+  Recency,
+  SourceDef,
+  Topic,
+} from "./types";
+
+export async function handleApi(request: Request): Promise<Response> {
+  const url = new URL(request.url);
+  const path = url.pathname.replace(/\/$/, "") || "/";
+
+  if (path === "/api/feed" && request.method === "GET") return feed(url);
+  if (path === "/api/refresh" && request.method === "POST") return refresh();
+  if (path === "/api/translate" && request.method === "POST") return translate();
+  if (path === "/api/settings" && request.method === "GET") return settingsGet();
+  if (path === "/api/settings" && request.method === "POST") return settingsPost(request);
+  if (path === "/api/chat" && request.method === "GET") return chatGet(url);
+  if (path === "/api/chat" && request.method === "POST") return chatPost(request);
+
+  const preview = path.match(/^\/api\/story\/([^/]+)\/preview$/);
+  if (preview && request.method === "POST") return storyPreview(decodeURIComponent(preview[1]));
+
+  const story = path.match(/^\/api\/story\/([^/]+)$/);
+  if (story && (request.method === "GET" || request.method === "POST")) {
+    return storyGet(decodeURIComponent(story[1]));
+  }
+
+  return Response.json({ error: "Неизвестный запрос" }, { status: 404 });
+}
+
+async function feed(url: URL) {
+  try {
+    if ((await listArticles()).length === 0) {
+      await refreshFeeds();
+    }
+    const filters: FeedFilters = {
+      recency: (url.searchParams.get("recency") as Recency) || "today",
+      customFrom: url.searchParams.get("from") || undefined,
+      customTo: url.searchParams.get("to") || undefined,
+      topics: split<Topic>(url.searchParams.get("topics")),
+      countries: split<Country>(url.searchParams.get("countries")),
+      sources: split<string>(url.searchParams.get("sources")),
+      unreadOnly: url.searchParams.get("unread") === "1",
+      multiOnly: url.searchParams.get("multi") === "1",
+      attentionOnly: url.searchParams.get("attention") === "1",
+      mode: (url.searchParams.get("mode") as FeedFilters["mode"]) || null,
+      query: url.searchParams.get("q") || undefined,
+      sort: url.searchParams.get("sort") === "important" ? "important" : "fresh",
+    };
+    const cards = await buildCards(filters);
+    const settings = await publicSettings();
+    const pendingTranslation = (await listArticles()).filter(
+      (article) => article.language !== "ru" && (!article.titleRu || (article.summary && !article.summaryRu)),
+    ).length;
+    return Response.json({
+      cards,
+      total: (await listArticles()).length,
+      hasKey: settings.hasKey,
+      pendingTranslation,
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Лента не загрузилась";
+    return Response.json({ error: message, cards: [] }, { status: 500 });
+  }
+}
+
+async function refresh() {
+  try {
+    const result = await refreshFeeds();
+    return Response.json(result);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Обновить ленту не удалось";
+    return Response.json({ error: message }, { status: 500 });
+  }
+}
+
+async function translate() {
+  try {
+    const result = await translatePending(12);
+    return Response.json(result);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Перевод не получился";
+    return Response.json({ error: message, translated: 0, pending: 0 }, { status: 500 });
+  }
+}
+
+async function settingsGet() {
+  try {
+    return Response.json(await publicSettings());
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Настройки не загрузились";
+    return Response.json({ error: message }, { status: 500 });
+  }
+}
+
+async function settingsPost(request: Request) {
+  try {
+    const body = (await request.json()) as {
+      provider?: string;
+      baseUrl?: string;
+      model?: string;
+      apiKey?: string;
+      aiButton?: string;
+      refreshMinutes?: number;
+      attentionEnabled?: boolean;
+      sources?: { id: string; enabled: boolean }[];
+      addSource?: { name: string; feedUrl: string };
+      removeSourceId?: string;
+    };
+
+    if (body.provider) await setSetting("provider", body.provider);
+    if (body.baseUrl !== undefined) {
+      if (body.baseUrl) await assertPublicUrl(body.baseUrl);
+      await setSetting("baseUrl", body.baseUrl);
+    }
+    if (body.model) await setSetting("model", body.model.slice(0, 80));
+    if (body.apiKey) await setSetting("apiKey", body.apiKey.trim());
+    if (body.aiButton) await setSetting("aiButton", body.aiButton);
+    if (body.refreshMinutes) {
+      await setSetting(
+        "refreshMinutes",
+        String(Math.min(180, Math.max(5, body.refreshMinutes))),
+      );
+    }
+    if (typeof body.attentionEnabled === "boolean") {
+      await setSetting("attentionEnabled", body.attentionEnabled ? "1" : "0");
+    }
+    if (body.sources) {
+      const current = await listSources();
+      for (const patch of body.sources) {
+        const source = current.find((item) => item.id === patch.id);
+        if (source) await saveSource({ ...source, enabled: patch.enabled });
+      }
+    }
+    if (body.addSource?.name && body.addSource.feedUrl) {
+      await assertPublicUrl(body.addSource.feedUrl);
+      const source: SourceDef = {
+        id: `custom-${hashId(body.addSource.feedUrl)}`,
+        name: body.addSource.name.slice(0, 60),
+        feedUrl: body.addSource.feedUrl,
+        homepage: body.addSource.feedUrl,
+        language: "mixed",
+        kind: "news",
+        enabled: true,
+        builtin: false,
+      };
+      await saveSource(source);
+    }
+    if (body.removeSourceId) {
+      const source = (await listSources()).find((item) => item.id === body.removeSourceId);
+      if (source && !source.builtin) await deleteSource(source.id);
+    }
+
+    return Response.json(await publicSettings());
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Не удалось сохранить настройки";
+    return Response.json({ error: message }, { status: 500 });
+  }
+}
+
+async function chatGet(url: URL) {
+  try {
+    const threadId = url.searchParams.get("thread") || "main";
+    return Response.json({
+      threads: await listThreads(),
+      messages: await listMessages(threadId),
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Чат не загрузился";
+    return Response.json({ error: message, threads: [], messages: [] }, { status: 500 });
+  }
+}
+
+async function chatPost(request: Request) {
+  const body = (await request.json()) as {
+    threadId?: string;
+    message?: string;
+    mode?: AgentMode;
+    complexity?: Complexity;
+    model?: string;
+  };
+  const threadId = body.threadId || "main";
+  const message = (body.message || "").trim();
+  if (!message) {
+    return Response.json({ error: "Пустое сообщение" }, { status: 400 });
+  }
+
+  const now = new Date().toISOString();
+  await addMessage(threadId, {
+    id: hashId(`${threadId}-${now}-user-${message}`),
+    role: "user",
+    content: message,
+    createdAt: now,
+  });
+
+  try {
+    const mode = body.mode || "chat";
+    const context = await buildContext(mode, message);
+    const history = (await listMessages(threadId))
+      .slice(-8)
+      .map((item) => ({ role: item.role, content: item.content }));
+    const answer = await completeChat({
+      system: `${PROJECT_SYSTEM}\nРежим: ${modeLabel(mode)}. Сложность: ${body.complexity || "normal"}.`,
+      messages: [
+        {
+          role: "user",
+          content: `${context}\n\nЗапрос пользователя:\n${message}`,
+        },
+        ...history.slice(0, -1),
+      ],
+      complexity: body.complexity,
+      model: body.model,
+    });
+
+    let finalAnswer = answer;
+    if (mode === "plan") {
+      const child = await createPlanThread(message, answer);
+      finalAnswer = `${answer}\n\nСоздан подчат: ${child.title}`;
+    }
+
+    await addMessage(threadId, {
+      id: hashId(`${threadId}-${Date.now()}-assistant`),
+      role: "assistant",
+      content: finalAnswer,
+      createdAt: new Date().toISOString(),
+    });
+    return Response.json({
+      threads: await listThreads(),
+      messages: await listMessages(threadId),
+    });
+  } catch (error) {
+    const text =
+      error instanceof MissingKeyError
+        ? error.message
+        : error instanceof Error
+          ? error.message
+          : "Не удалось получить ответ";
+    await addMessage(threadId, {
+      id: hashId(`${threadId}-${Date.now()}-error`),
+      role: "assistant",
+      content: text,
+      createdAt: new Date().toISOString(),
+    });
+    return Response.json({
+      threads: await listThreads(),
+      messages: await listMessages(threadId),
+      error: text,
+    });
+  }
+}
+
+async function storyPreview(id: string) {
+  const articles = (await listArticles()).filter(
+    (article) => article.clusterId === id || article.id === id,
+  );
+  if (!articles.length) {
+    return Response.json({ error: "Новость не найдена" }, { status: 404 });
+  }
+  const lead = articles[0];
+  const description = lead.summaryRu || lead.summary || "Краткого описания в ленте нет.";
+  let retelling = "";
+  let needsKey = false;
+  if (!(await secretKey())) {
+    needsKey = true;
+    retelling =
+      "Пересказ появится после того, как в настройках будет указан ключ API. Пока показано описание из ленты.";
+  } else {
+    try {
+      retelling = await completeChat({
+        complexity: "brief",
+        system: PROJECT_SYSTEM,
+        messages: [
+          {
+            role: "user",
+            content: `Сделай короткий пересказ новости в 3–4 предложениях. Не добавляй фактов, которых нет в тексте.\n\n${articles
+              .map(
+                (article) =>
+                  `${article.sourceName}: ${article.titleRu || article.title}. ${article.summaryRu || article.summary}`,
+              )
+              .join("\n")}`,
+          },
+        ],
+      });
+    } catch (error) {
+      retelling =
+        error instanceof MissingKeyError
+          ? error.message
+          : "Пересказ сейчас не получился. Ниже описание из ленты.";
+    }
+  }
+  return Response.json({
+    title: lead.titleRu || lead.title,
+    description,
+    retelling,
+    needsKey,
+  });
+}
+
+async function storyGet(id: string) {
+  const articles = (await listArticles()).filter(
+    (article) => article.clusterId === id || article.id === id,
+  );
+  if (!articles.length) {
+    return Response.json({ error: "Новость не найдена" }, { status: 404 });
+  }
+  await markViewed(articles.map((article) => article.id));
+
+  let translationError = "";
+  for (const article of articles) {
+    const dirty =
+      !article.body ||
+      /article__|Лента новостей|&#x27;|Image caption|</i.test(article.body);
+    if (dirty) {
+      article.bodyRu = null;
+    }
+    if (dirty) {
+      const fetched = await fetchArticleBody(article.url);
+      article.fetchedBody = true;
+      if (fetched.body) article.body = fetched.body;
+      if (fetched.finalUrl.startsWith("http")) article.url = fetched.finalUrl;
+      await upsertArticle(article);
+    }
+    if ((await secretKey()) && article.language !== "ru") {
+      try {
+        if (!article.titleRu) article.titleRu = await translateToRussian(article.title);
+        if (article.summary && !article.summaryRu) {
+          article.summaryRu = await translateToRussian(article.summary);
+        }
+        if (article.body && !article.bodyRu) {
+          article.bodyRu = await translateToRussian(article.body);
+        }
+        await upsertArticle(article);
+      } catch (error) {
+        if (!(error instanceof MissingKeyError) && !translationError) {
+          translationError = error instanceof Error ? error.message : "Перевод не получился";
+        }
+      }
+    }
+  }
+
+  const fresh = (
+    await Promise.all(articles.map((article) => getArticle(article.id)))
+  ).filter((article) => article !== null);
+  let differences = differenceNotes(fresh);
+  if ((await secretKey()) && fresh.length > 1) {
+    try {
+      differences = await completeChat({
+        complexity: "normal",
+        system: PROJECT_SYSTEM,
+        messages: [
+          {
+            role: "user",
+            content: `Сравни, в чём разница подачи одной новости в разных изданиях. Пиши коротко, по пунктам, без выдуманных фактов.\n\n${fresh
+              .map(
+                (article) =>
+                  `${article.sourceName}\nЗаголовок: ${article.titleRu || article.title}\nТекст: ${(article.bodyRu || article.body || article.summaryRu || article.summary).slice(0, 1200)}`,
+              )
+              .join("\n\n")}`,
+          },
+        ],
+      });
+    } catch {
+      differences = differenceNotes(fresh);
+    }
+  }
+
+  const earliest = [...fresh].sort(
+    (a, b) => new Date(a.publishedAt).getTime() - new Date(b.publishedAt).getTime(),
+  )[0];
+
+  return Response.json({
+    articles: fresh,
+    differences,
+    origin: {
+      sourceName: earliest.sourceName,
+      url: earliest.url,
+      publishedAt: earliest.publishedAt,
+      note:
+        earliest.originHint ||
+        "Это самая ранняя из собранных публикаций. Цепочка до первоисточника может быть неполной.",
+    },
+    needsKey: !(await secretKey()) && fresh.some((article) => article.language !== "ru"),
+    translationError,
+  });
+}
+
+function split<T extends string>(value: string | null): T[] {
+  if (!value) return [];
+  return value.split(",").filter(Boolean) as T[];
+}
+
+function modeLabel(mode: AgentMode) {
+  if (mode === "deep") return "глубокий поиск";
+  if (mode === "science") return "научный подбор материалов";
+  if (mode === "plan") return "план и постановка задачи подчату";
+  return "обычный ответ по ленте";
+}
+
+async function buildContext(mode: AgentMode, message: string) {
+  const news = (await listArticles())
+    .slice(0, 18)
+    .map(
+      (article) =>
+        `- ${article.sourceName}: ${article.titleRu || article.title} (${article.url})`,
+    )
+    .join("\n");
+
+  if (mode === "deep") {
+    const found = await searchNews(message);
+    return `Свежие материалы ленты:\n${news}\n\nНайденные материалы:\n${found
+      .map((item) => `- ${item.title}\n  ${item.url}\n  ${item.note}`)
+      .join("\n")}`;
+  }
+  if (mode === "science") {
+    const found = await searchScience(message);
+    return `Найденные материалы. Используй только их и укажи уровень:\n${
+      found
+        .map((item) => `- [${item.level}] ${item.title}\n  ${item.url}\n  ${item.note}`)
+        .join("\n") || "Подходящих открытых материалов не найдено."
+    }`;
+  }
+  return `Свежие материалы ленты:\n${news || "Лента пока пуста."}`;
+}
+
+async function createPlanThread(message: string, plan: string) {
+  const thread = {
+    id: `sub-${hashId(`${Date.now()}-${message}`)}`,
+    parentId: "main",
+    title: message.slice(0, 48),
+    mode: "chat" as const,
+    createdAt: new Date().toISOString(),
+  };
+  await createThread(thread);
+  await addMessage(thread.id, {
+    id: hashId(`${thread.id}-plan`),
+    role: "assistant",
+    content: `Задача из основного чата.\n\n${plan}`,
+    createdAt: thread.createdAt,
+  });
+  return thread;
+}

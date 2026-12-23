@@ -80,6 +80,7 @@ interface StoryPayload {
   differences: string;
   origin: { sourceName: string; url: string; publishedAt: string; note: string };
   needsKey: boolean;
+  translationError?: string;
 }
 
 async function readJson<T>(response: Response): Promise<T> {
@@ -147,10 +148,18 @@ export function NewsApp() {
   async function loadFeed() {
     try {
       const response = await fetch(`/api/feed?${query}`);
-      const data = await readJson<{ cards: ClusterCard[]; error?: string }>(response);
+      const data = await readJson<{
+        cards: ClusterCard[];
+        error?: string;
+        hasKey?: boolean;
+        pendingTranslation?: number;
+      }>(response);
       if (!response.ok) throw new Error(data.error || "Лента не загрузилась");
       setCards(data.cards);
       setError("");
+      if (!data.hasKey && (data.pendingTranslation || 0) > 0) {
+        setStatus("Иностранные материалы пока без перевода: укажите ключ API во вкладке «Настройки».");
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Лента не загрузилась");
     } finally {
@@ -175,11 +184,19 @@ export function NewsApp() {
     let cancelled = false;
     fetch(`/api/feed?${query}`)
       .then(async (response) => {
-        const data = await readJson<{ cards: ClusterCard[]; error?: string }>(response);
+        const data = await readJson<{
+          cards: ClusterCard[];
+          error?: string;
+          hasKey?: boolean;
+          pendingTranslation?: number;
+        }>(response);
         if (!response.ok) throw new Error(data.error || "Лента не загрузилась");
         if (!cancelled) {
           setCards(data.cards);
           setError("");
+          if (!data.hasKey && (data.pendingTranslation || 0) > 0) {
+            setStatus("Иностранные материалы пока без перевода: укажите ключ API во вкладке «Настройки».");
+          }
         }
       })
       .catch((err: unknown) => {
@@ -192,6 +209,39 @@ export function NewsApp() {
       cancelled = true;
     };
   }, [query]);
+
+  useEffect(() => {
+    if (!settings?.hasKey) return;
+    let stop = false;
+    async function translateFeed() {
+      setStatus("Перевожу иностранные новости на русский…");
+      while (!stop) {
+        const response = await fetch("/api/translate", { method: "POST" });
+        const data = await readJson<{
+          translated?: number;
+          pending?: number;
+          error?: string;
+        }>(response);
+        if (!response.ok || data.error) {
+          if (!stop) setStatus(data.error || "Перевод новостей не получился.");
+          break;
+        }
+        if ((data.translated || 0) > 0) await loadFeed();
+        if (!data.pending || (data.translated || 0) === 0) {
+          if (!stop && !data.pending) setStatus("Иностранные новости переведены на русский.");
+          break;
+        }
+      }
+    }
+    void translateFeed().catch(() => {
+      if (!stop) setStatus("Перевод новостей не получился.");
+    });
+    return () => {
+      stop = true;
+    };
+    // Translation should restart when a key appears, not on every filter change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings?.hasKey]);
 
   useEffect(() => {
     if (!settings?.refreshMinutes) return;
@@ -373,7 +423,8 @@ export function NewsApp() {
                     </span>
                   ) : null}
                   {card.multiSource ? <span>Несколько изданий</span> : null}
-                  {card.translated || card.language !== "ru" ? <span>Перевод</span> : null}
+                  {card.translated ? <span>Перевод</span> : null}
+                  {card.language !== "ru" && !card.translated ? <span>Без перевода</span> : null}
                   {card.hasOrigin ? <span>Есть источник</span> : null}
                 </div>
                 <div className="card-title">
@@ -596,6 +647,7 @@ export function NewsApp() {
                     Текст не на русском. Чтобы перевести название, описание и статью, укажите ключ API в настройках.
                   </p>
                 ) : null}
+                {story.translationError ? <p className="error">{story.translationError}</p> : null}
                 {story.articles.map((article) => (
                   <section key={article.id} className="story-source">
                     <h3>{article.sourceName}</h3>

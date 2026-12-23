@@ -1,4 +1,5 @@
 import { publicSettings, secretKey } from "./db";
+import { outboundFetch } from "./net";
 import type { Complexity, ProviderId } from "./types";
 
 export class MissingKeyError extends Error {
@@ -17,6 +18,21 @@ function endpoint(provider: ProviderId, baseUrl: string): string {
   return "https://api.openai.com/v1";
 }
 
+function inferProvider(key: string, configured: ProviderId): ProviderId {
+  if (configured !== "openai") return configured;
+  if (key.startsWith("xai-")) return "xai";
+  if (key.startsWith("sk-ant-")) return "anthropic";
+  if (key.startsWith("sk-or-")) return "openrouter";
+  return configured;
+}
+
+function modelFor(provider: ProviderId, model: string): string {
+  if (provider === "xai" && model.startsWith("gpt-")) return "grok-3-mini";
+  if (provider === "anthropic" && model.startsWith("gpt-")) return "claude-sonnet-4-5";
+  if (provider === "google" && model.startsWith("gpt-")) return "gemini-2.5-flash";
+  return model;
+}
+
 export async function completeChat(options: {
   system: string;
   messages: { role: "user" | "assistant"; content: string }[];
@@ -26,14 +42,15 @@ export async function completeChat(options: {
   const settings = await publicSettings();
   const key = await secretKey();
   if (!key) throw new MissingKeyError();
-  const model = options.model || settings.model;
+  const provider = inferProvider(key, settings.provider);
+  const model = modelFor(provider, options.model || settings.model);
   const temperature =
     options.complexity === "brief" ? 0.2 : options.complexity === "deep" ? 0.4 : 0.3;
   const maxTokens =
     options.complexity === "brief" ? 500 : options.complexity === "deep" ? 2200 : 1200;
 
-  if (settings.provider === "anthropic") {
-    const response = await fetch(`${endpoint("anthropic", settings.baseUrl)}/messages`, {
+  if (provider === "anthropic") {
+    const response = await outboundFetch(`${endpoint("anthropic", settings.baseUrl)}/messages`, {
       method: "POST",
       headers: {
         "content-type": "application/json",
@@ -58,7 +75,7 @@ export async function completeChat(options: {
     return data.content?.map((part) => part.text || "").join("\n").trim() || "";
   }
 
-  const response = await fetch(`${endpoint(settings.provider, settings.baseUrl)}/chat/completions`, {
+  const response = await outboundFetch(`${endpoint(provider, settings.baseUrl)}/chat/completions`, {
     method: "POST",
     headers: {
       "content-type": "application/json",

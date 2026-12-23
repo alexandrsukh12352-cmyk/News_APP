@@ -45,3 +45,10 @@ next-env.d.ts
 /dist
 /release
 /.pglite
+/mobile-dist
+/android/.gradle
+/android/app/build
+/android/build
+/android/local.properties
+/android/captures
+/android/.idea

@@ -130,7 +130,7 @@
 }
 
 .news-shell {
-  height: 100vh;
+  height: 100dvh;
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -453,7 +453,7 @@
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 8px;
-  margin: 0 16px 14px;
+  margin: 0 16px calc(14px + env(safe-area-inset-bottom));
   padding: 8px;
   border-radius: 22px;
   background: rgba(255, 252, 248, 0.78);

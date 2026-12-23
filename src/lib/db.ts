@@ -1,5 +1,5 @@
 import { DEFAULT_SOURCES } from "./sources";
-import { sql } from "./sql";
+import { sql } from "@/lib/sql";
 import type {
   AiButtonAction,
   ArticleRecord,
@@ -133,10 +133,10 @@ export async function markViewed(ids: string[]) {
 }
 
 export async function publicSettings(): Promise<PublicSettings> {
-  const key = (await getSetting("apiKey")) || process.env.NEWS_AI_API_KEY || "";
+  const key = (await getSetting("apiKey")) || envValue("NEWS_AI_API_KEY");
   return {
     provider: ((await getSetting("provider")) || "openai") as ProviderId,
-    baseUrl: (await getSetting("baseUrl")) || process.env.NEWS_AI_BASE_URL || "",
+    baseUrl: (await getSetting("baseUrl")) || envValue("NEWS_AI_BASE_URL"),
     model: (await getSetting("model")) || "gpt-4.1-mini",
     hasKey: key.length > 0,
     keyHint: key ? `••••${key.slice(-4)}` : "",
@@ -148,7 +148,12 @@ export async function publicSettings(): Promise<PublicSettings> {
 }
 
 export async function secretKey(): Promise<string> {
-  return (await getSetting("apiKey")) || process.env.NEWS_AI_API_KEY || "";
+  return (await getSetting("apiKey")) || envValue("NEWS_AI_API_KEY");
+}
+
+function envValue(name: string): string {
+  if (typeof process === "undefined") return "";
+  return process.env[name] || "";
 }
 
 export async function listThreads(): Promise<ChatThread[]> {
