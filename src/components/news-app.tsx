@@ -80,6 +80,7 @@ const EMPTY_FILTERS: FeedFilters = {
   shelf: "news",
   lane: "main",
   view: "feed",
+  watchKind: null,
   interests: [],
   interestSubs: [],
   sort: "fresh",
@@ -731,7 +732,20 @@ export function NewsApp() {
           <button
             key={id}
             className={filters.view === id ? "chip active" : "chip"}
-            onClick={() => setFilters((current) => ({ ...current, view: id, lane: "main" }))}
+            onClick={() =>
+              setFilters((current) => ({
+                ...current,
+                view: id,
+                lane: "main",
+                topics: [],
+                tags: [],
+                countries: [],
+                sources: [],
+                mode: null,
+                interests: [],
+                interestSubs: [],
+              }))
+            }
           >
             {label}
           </button>
@@ -859,7 +873,9 @@ export function NewsApp() {
               {watches.length === 0 ? (
                 <p className="empty">Пока ничего не отслеживается. На карточке нажмите «Следить».</p>
               ) : null}
-              {watches.map((watch) => (
+              {watches
+                .filter((watch) => !filters.watchKind || watch.kind === filters.watchKind)
+                .map((watch) => (
                 <section key={watch.id} className="watch-card">
                   <div className="watch-head">
                     <div>
@@ -1075,75 +1091,77 @@ export function NewsApp() {
             <div className="filter-scroll">
             <h2>Фильтр</h2>
             <p className="muted">{filterCaption(draft)}</p>
-            <section>
-              <h3>Актуальность</h3>
-              <div className="chip-row">
-                {RECENCY.map((item) => (
-                  <button
-                    key={item.id}
-                    className={draft.recency === item.id ? "chip active" : "chip"}
-                    onClick={() => setDraft((current) => ({ ...current, recency: item.id }))}
-                  >
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-              {draft.recency === "custom" ? (
-                <div className="date-row">
-                  <Input
-                    type="datetime-local"
-                    value={draft.customFrom || ""}
-                    onChange={(event) =>
-                      setDraft((current) => ({ ...current, customFrom: event.target.value }))
-                    }
-                  />
-                  <Input
-                    type="datetime-local"
-                    value={draft.customTo || ""}
-                    onChange={(event) =>
-                      setDraft((current) => ({ ...current, customTo: event.target.value }))
-                    }
-                  />
+            {filterProfile(draft).recency ? (
+              <section>
+                <h3>Актуальность</h3>
+                <div className="chip-row">
+                  {RECENCY.map((item) => (
+                    <button
+                      key={item.id}
+                      className={draft.recency === item.id ? "chip active" : "chip"}
+                      onClick={() => setDraft((current) => ({ ...current, recency: item.id }))}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
                 </div>
-              ) : null}
-            </section>
-            {draft.shelf !== "interests" && draft.lane !== "platforms" && !draft.mode ? (
-              <>
-                <section>
-                  <h3>Тема</h3>
-                  <div className="chip-row">
-                    {TOPICS.map((item) => (
-                      <button
-                        key={item.id}
-                        className={draft.topics.includes(item.id) ? "chip active" : "chip"}
-                        onClick={() =>
-                          setDraft((current) => ({ ...current, topics: toggle(current.topics, item.id) }))
-                        }
-                      >
-                        {item.label}
-                      </button>
-                    ))}
+                {draft.recency === "custom" ? (
+                  <div className="date-row">
+                    <Input
+                      type="datetime-local"
+                      value={draft.customFrom || ""}
+                      onChange={(event) =>
+                        setDraft((current) => ({ ...current, customFrom: event.target.value }))
+                      }
+                    />
+                    <Input
+                      type="datetime-local"
+                      value={draft.customTo || ""}
+                      onChange={(event) =>
+                        setDraft((current) => ({ ...current, customTo: event.target.value }))
+                      }
+                    />
                   </div>
-                </section>
-                <section>
-                  <h3>Наука</h3>
-                  <div className="chip-row">
-                    {SCIENCE_TAGS.map(([id, label]) => (
-                      <button
-                        key={id}
-                        className={draft.tags.includes(id) ? "chip active" : "chip"}
-                        onClick={() =>
-                          setDraft((current) => ({ ...current, tags: toggle(current.tags, id) }))
-                        }
-                      >
-                        #{label}
-                      </button>
-                    ))}
-                  </div>
-                </section>
-              </>
+                ) : null}
+              </section>
             ) : null}
-            {draft.shelf !== "interests" && draft.lane !== "platforms" ? (
+            {filterProfile(draft).topics ? (
+              <section>
+                <h3>Тема</h3>
+                <div className="chip-row">
+                  {TOPICS.map((item) => (
+                    <button
+                      key={item.id}
+                      className={draft.topics.includes(item.id) ? "chip active" : "chip"}
+                      onClick={() =>
+                        setDraft((current) => ({ ...current, topics: toggle(current.topics, item.id) }))
+                      }
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </section>
+            ) : null}
+            {filterProfile(draft).science ? (
+              <section>
+                <h3>Наука</h3>
+                <div className="chip-row">
+                  {SCIENCE_TAGS.map(([id, label]) => (
+                    <button
+                      key={id}
+                      className={draft.tags.includes(id) ? "chip active" : "chip"}
+                      onClick={() =>
+                        setDraft((current) => ({ ...current, tags: toggle(current.tags, id) }))
+                      }
+                    >
+                      #{label}
+                    </button>
+                  ))}
+                </div>
+              </section>
+            ) : null}
+            {filterProfile(draft).countries ? (
               <section>
                 <h3>Страна</h3>
                 <div className="chip-row">
@@ -1164,7 +1182,7 @@ export function NewsApp() {
                 </div>
               </section>
             ) : null}
-            {draft.shelf === "interests" && draft.lane !== "platforms" ? (
+            {filterProfile(draft).interests ? (
               <section>
                 <h3>Интерес</h3>
                 <div className="chip-row">
@@ -1186,38 +1204,88 @@ export function NewsApp() {
                 </div>
               </section>
             ) : null}
-            {draft.lane === "platforms" ? (
+            {filterProfile(draft).subs ? (
+              <section>
+                <h3>Уточнение</h3>
+                <div className="chip-row">
+                  {INTERESTS.find((item) => item.id === draft.interests?.[0])?.subs.map((sub) => (
+                    <button
+                      key={sub.id}
+                      className={draft.interestSubs?.includes(sub.id) ? "chip active" : "chip"}
+                      onClick={() =>
+                        setDraft((current) => ({
+                          ...current,
+                          interestSubs: toggle(current.interestSubs || [], sub.id),
+                        }))
+                      }
+                    >
+                      {sub.label}
+                    </button>
+                  ))}
+                </div>
+              </section>
+            ) : null}
+            {filterProfile(draft).watchKind ? (
+              <section>
+                <h3>Что отслеживать</h3>
+                <div className="chip-row">
+                  <button
+                    className={!draft.watchKind ? "chip active" : "chip"}
+                    onClick={() => setDraft((current) => ({ ...current, watchKind: null }))}
+                  >
+                    Все
+                  </button>
+                  <button
+                    className={draft.watchKind === "story" ? "chip active" : "chip"}
+                    onClick={() => setDraft((current) => ({ ...current, watchKind: "story" }))}
+                  >
+                    Сюжеты
+                  </button>
+                  <button
+                    className={draft.watchKind === "topic" ? "chip active" : "chip"}
+                    onClick={() => setDraft((current) => ({ ...current, watchKind: "topic" }))}
+                  >
+                    Темы
+                  </button>
+                </div>
+              </section>
+            ) : null}
+            {draft.lane === "platforms" && (!draft.view || draft.view === "feed") ? (
               <p className="muted">Площадки уже очищены от пустых, рекламных и крикливых заголовков.</p>
             ) : null}
-            <section>
-              <h3>Источники</h3>
-              <div className="chip-row">
-                {sourcesForFilter(settings?.sources || [], draft).map((source) => (
-                  <button
-                    key={source.id}
-                    className={draft.sources.includes(source.id) ? "chip active" : "chip"}
-                    onClick={() =>
-                      setDraft((current) => ({
-                        ...current,
-                        sources: toggle(current.sources, source.id),
-                      }))
-                    }
-                  >
-                    {source.name}
-                  </button>
-                ))}
-              </div>
-            </section>
-            <label className="check-row">
-              <Switch
-                checked={draft.unreadOnly}
-                onCheckedChange={(checked) =>
-                  setDraft((current) => ({ ...current, unreadOnly: Boolean(checked) }))
-                }
-              />
-              Только непросмотренные
-            </label>
-            {draft.shelf !== "interests" && draft.lane !== "platforms" ? (
+            {filterProfile(draft).sources ? (
+              <section>
+                <h3>Источники</h3>
+                <div className="chip-row">
+                  {sourcesForFilter(settings?.sources || [], draft).map((source) => (
+                    <button
+                      key={source.id}
+                      className={draft.sources.includes(source.id) ? "chip active" : "chip"}
+                      onClick={() =>
+                        setDraft((current) => ({
+                          ...current,
+                          sources: toggle(current.sources, source.id),
+                        }))
+                      }
+                    >
+                      {source.name}
+                    </button>
+                  ))}
+                </div>
+              </section>
+            ) : null}
+            {filterProfile(draft).unread ? (
+              <label className="check-row">
+                <Switch
+                  checked={draft.unreadOnly}
+                  onCheckedChange={(checked) =>
+                    setDraft((current) => ({ ...current, unreadOnly: Boolean(checked) }))
+                  }
+                />
+                Только непросмотренные
+              </label>
+            ) : null}
+            {filterProfile(draft).multi ? (
               <label className="check-row">
                 <Switch
                   checked={draft.multiOnly}
@@ -1226,6 +1294,17 @@ export function NewsApp() {
                   }
                 />
                 Только новости из нескольких изданий
+              </label>
+            ) : null}
+            {filterProfile(draft).attention ? (
+              <label className="check-row">
+                <Switch
+                  checked={draft.attentionOnly}
+                  onCheckedChange={(checked) =>
+                    setDraft((current) => ({ ...current, attentionOnly: Boolean(checked) }))
+                  }
+                />
+                Только «Обратите внимание»
               </label>
             ) : null}
             </div>
@@ -1386,17 +1465,48 @@ function refreshScopeOf(query: string): "all" | "interests" | "platforms" {
 }
 
 function filterCaption(filters: FeedFilters): string {
+  if (filters.view === "bookmarks") return "Закладки";
+  if (filters.view === "watch") return "Слежение";
+  if (filters.view === "digest") return "Сводка дня";
   if (filters.lane === "platforms" && filters.shelf === "interests") return "Площадки в интересах";
   if (filters.lane === "platforms") return "Площадки в новостях";
+  if (filters.shelf === "interests" && filters.interests?.length === 1) {
+    return INTERESTS.find((item) => item.id === filters.interests?.[0])?.label || "Лента интересов";
+  }
   if (filters.shelf === "interests") return "Лента интересов";
   if (filters.mode === "ukraine") return "Война на Украине";
   if (filters.mode === "laws") return "Законы РФ";
   return "Обычные новости";
 }
 
+function filterProfile(filters: FeedFilters) {
+  const view = filters.view || "feed";
+  const news = view === "feed" && filters.shelf !== "interests";
+  const interests = view === "feed" && filters.shelf === "interests";
+  const platforms = view === "feed" && filters.lane === "platforms";
+  return {
+    recency: view === "feed",
+    topics: news && !filters.mode,
+    science: news && !filters.mode,
+    countries: news && filters.mode !== "laws",
+    interests: interests,
+    subs: interests && !platforms && filters.interests?.length === 1,
+    sources: view === "feed" || view === "bookmarks" || view === "digest",
+    unread: view !== "watch",
+    multi: (news && !platforms) || view === "digest",
+    attention: news || view === "digest",
+    watchKind: view === "watch",
+  };
+}
+
 function sourcesForFilter(sources: SourceDef[], filters: FeedFilters): SourceDef[] {
   return sources.filter((source) => {
-    if (filters.lane === "platforms") return source.shelf === "platform";
+    if (filters.view === "bookmarks" || filters.view === "digest") return true;
+    if (filters.lane === "platforms") {
+      if (source.shelf !== "platform") return false;
+      if (filters.shelf === "interests") return source.id !== "dzen-politics";
+      return source.id !== "dzen-culture";
+    }
     if (filters.shelf === "interests") {
       if (source.shelf !== "interest") return false;
       if (!filters.interests?.length || !source.interests?.length) return true;
@@ -1407,24 +1517,22 @@ function sourcesForFilter(sources: SourceDef[], filters: FeedFilters): SourceDef
 }
 
 function activeFilterCount(filters: FeedFilters): number {
+  const profile = filterProfile(filters);
   let count = 0;
   const defaultRecency = filters.shelf === "interests" || filters.lane === "platforms" ? "week" : "today";
-  if (filters.recency !== defaultRecency) count += 1;
-  if (filters.shelf !== "interests" && filters.lane !== "platforms" && !filters.mode && filters.topics.length) {
-    count += 1;
-  }
-  if (filters.shelf !== "interests" && filters.lane !== "platforms" && !filters.mode && filters.tags.length) {
-    count += 1;
-  }
-  if (filters.shelf !== "interests" && filters.lane !== "platforms" && filters.countries.length) count += 1;
-  if (filters.sources.length) count += 1;
-  if (filters.unreadOnly) count += 1;
-  if (filters.shelf !== "interests" && filters.lane !== "platforms" && filters.multiOnly) count += 1;
-  if (filters.attentionOnly) count += 1;
+  if (profile.recency && filters.recency !== defaultRecency) count += 1;
+  if (profile.topics && filters.topics.length) count += 1;
+  if (profile.science && filters.tags.length) count += 1;
+  if (profile.countries && filters.countries.length) count += 1;
+  if (profile.sources && filters.sources.length) count += 1;
+  if (profile.unread && filters.unreadOnly) count += 1;
+  if (profile.multi && filters.multiOnly) count += 1;
+  if (profile.attention && filters.attentionOnly) count += 1;
   if (filters.mode) count += 1;
   if (filters.sort === "important") count += 1;
-  if (filters.interests?.length) count += 1;
-  if (filters.interestSubs?.length) count += 1;
+  if (profile.interests && filters.interests?.length) count += 1;
+  if (profile.subs && filters.interestSubs?.length) count += 1;
+  if (profile.watchKind && filters.watchKind) count += 1;
   return count;
 }
 

@@ -189,6 +189,7 @@ export interface FeedFilters {
   lane?: FeedLane;
   view?: FeedView;
   savedIds?: string[];
+  watchKind?: WatchKind | null;
   interests?: InterestId[];
   interestSubs?: InterestSub[];
   query?: string;
