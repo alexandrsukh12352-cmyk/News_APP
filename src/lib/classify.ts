@@ -261,6 +261,37 @@ const ATTENTION = [
   "breaking",
 ];
 
+function warStory(hay: string) {
+  const strong = [
+    "донбас",
+    "спецоперац",
+    "военная операция",
+    "военной операции",
+    "обстрел",
+    "перемири",
+    "наступлен",
+    "бпла",
+    "беспилот",
+    "всу",
+    "зсу",
+  ];
+  if (hasMark(hay, "сво", true)) return true;
+  if (strong.some((word) => hasMark(hay, word, word === "всу" || word === "зсу" || word === "бпла"))) return true;
+  const aboutUkraine =
+    hasMark(hay, "украин", false) ||
+    hasMark(hay, "ukraine", false) ||
+    hasMark(hay, "киев", false) ||
+    hasMark(hay, "kyiv", false) ||
+    hasMark(hay, "kiev", false);
+  const fighting = ["войн", "удар", "войск", "арми", "фронт", "ракет", "дрон", "пво", "attack", "strike", "war", "military", "drone"].some(
+    (word) => hasMark(hay, word, word.length <= 3),
+  );
+  if (aboutUkraine && fighting) return true;
+  const market = ["акци", "бирж", "индекс мосбирж", "котиров"].some((word) => hasMark(hay, word, false));
+  if (market) return false;
+  return aboutUkraine && (hasMark(hay, "урегулир", false) || hasMark(hay, "переговор", false));
+}
+
 export function classify(text: string): {
   topics: Topic[];
   tags: ScienceTag[];
@@ -276,11 +307,7 @@ export function classify(text: string): {
     rule.words.some((word) => hasMark(hay, word, word.trim().length <= 3)),
   ).map((rule) => rule.country);
   const modes: string[] = [];
-  if (
-    countries.includes("ukraine") ||
-    hay.includes("сво") ||
-    hay.includes("донбас")
-  ) {
+  if (warStory(hay)) {
     modes.push("ukraine");
   }
   if (

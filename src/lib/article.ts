@@ -20,11 +20,31 @@ function fromJsonLd(html: string): string | null {
   return null;
 }
 
+function cleanHtml(html: string) {
+  return html
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<noscript[\s\S]*?<\/noscript>/gi, " ");
+}
+
+function looksLikePageChrome(text: string) {
+  return /yaContextCb|adfox|schema\.org|Купить подписку|Подписаться на рассылку|Оформите подписку|Читайте нас в MAX|защите персональных данных|window\./i.test(text);
+}
+
 function fromMarkedBlocks(html: string): string | null {
+  const article = html.match(/<article\b[^>]*itemprop="articleBody"[^>]*>([\s\S]*?)<\/article>/i);
+  if (article) {
+    const paragraphs = [...article[1].matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)]
+      .map((match) => stripHtml(match[1]))
+      .filter((text) => text.length > 40);
+    const body = clip(paragraphs.join("\n\n"), 12000);
+    if (body.length > 180 && !looksLikePageChrome(body)) return body;
+  }
+
   const texts = [...html.matchAll(/class="[^"]*article__text[^"]*"[^>]*>([\s\S]*?)<\/div>/gi)]
     .map((match) => stripHtml(match[1]))
     .filter((text) => text.length > 40);
-  if (texts.join(" ").length > 180) return clip(texts.join("\n\n"), 12000);
+  if (texts.join(" ").length > 180 && !looksLikePageChrome(texts.join(" "))) return clip(texts.join("\n\n"), 12000);
 
   const markers = ["article-body", "article__content", "news-text", "<article"];
   for (const marker of markers) {
@@ -60,19 +80,20 @@ export async function fetchArticleBody(url: string): Promise<{
     if (result.status >= 400) {
       return { body: null, finalUrl: result.url, blocked: false };
     }
-    const html = result.text;
+    const rawHtml = result.text;
+    const html = cleanHtml(rawHtml);
     if (html.length < 4000 && /servicepipe|captcha|проверка браузера/i.test(html)) {
       return { body: null, finalUrl: result.url, blocked: true };
     }
 
-    const structured = fromJsonLd(html) || fromMarkedBlocks(html);
-    if (structured) return { body: structured, finalUrl: result.url, blocked: false };
+    const structured = fromJsonLd(rawHtml) || fromMarkedBlocks(html);
+    if (structured && !looksLikePageChrome(structured)) return { body: structured, finalUrl: result.url, blocked: false };
 
     const paragraphs = [...html.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)]
       .map((match) => stripHtml(match[1]))
       .filter((text) => text.length > 60);
     const body = clip(paragraphs.slice(0, 18).join("\n\n"), 12000);
-    if (body.length < 180) {
+    if (body.length < 180 || looksLikePageChrome(body)) {
       return { body: null, finalUrl: result.url, blocked: false };
     }
     return { body, finalUrl: result.url, blocked: false };

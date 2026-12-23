@@ -387,18 +387,21 @@ async function storyGet(id: string) {
   for (const article of articles) {
     const dirty =
       !article.body ||
-      /article__|Лента новостей|&#x27;|Image caption|</i.test(article.body);
+      /article__|Лента новостей|&#x27;|Image caption|</i.test(article.body) ||
+      /yaContextCb|adfox|schema\.org|Купить подписку|Оформите подписку|Читайте нас в MAX|защите персональных данных|window\./i.test(article.body);
     if (dirty) {
       article.bodyRu = null;
     }
-    if (article.body && !bodyFitsTitle(article, article.body)) {
+    if (article.body && (!bodyFitsTitle(article, article.body) || /yaContextCb|adfox|schema\.org|Купить подписку|Оформите подписку|Читайте нас в MAX|защите персональных данных|window\./i.test(article.body))) {
       article.body = null;
       article.bodyRu = null;
     }
     if (dirty || !article.body) {
       const fetched = await fetchArticleBody(article.url);
       article.fetchedBody = true;
-      if (fetched.body && bodyFitsTitle(article, fetched.body)) article.body = fetched.body;
+      if (fetched.body && bodyFitsTitle(article, fetched.body) && !/yaContextCb|adfox|schema\.org|Купить подписку|Оформите подписку|Читайте нас в MAX|защите персональных данных|window\./i.test(fetched.body)) {
+        article.body = fetched.body;
+      }
       if (fetched.finalUrl.startsWith("http")) article.url = fetched.finalUrl;
       await upsertArticle(article);
     }

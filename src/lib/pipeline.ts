@@ -214,7 +214,7 @@ export async function buildCards(filters: FeedFilters): Promise<ClusterCard[]> {
     ) {
       return false;
     }
-    if (filters.mode && !article.modes.includes(filters.mode)) return false;
+    if (filters.mode && !marks.modes.includes(filters.mode)) return false;
     if (filters.query) {
       const hay = `${article.title} ${article.titleRu || ""} ${article.summary}`.toLowerCase();
       if (!hay.includes(filters.query.toLowerCase())) return false;
