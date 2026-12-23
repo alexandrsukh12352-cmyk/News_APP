@@ -1,0 +1,859 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  Flame,
+  RefreshCw,
+  Settings,
+  SlidersHorizontal,
+  Sparkles,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
+import type {
+  AgentMode,
+  AiButtonAction,
+  ChatMessage,
+  ChatThread,
+  ClusterCard,
+  Complexity,
+  Country,
+  FeedFilters,
+  PublicSettings,
+  Recency,
+  Topic,
+} from "@/lib/types";
+
+const TOPICS: { id: Topic; label: string }[] = [
+  { id: "politics", label: "Политика" },
+  { id: "economy", label: "Экономика" },
+  { id: "science", label: "Наука" },
+  { id: "society", label: "Общество" },
+  { id: "incidents", label: "Происшествия" },
+];
+
+const COUNTRIES: { id: Country; label: string }[] = [
+  { id: "world", label: "Мир" },
+  { id: "russia", label: "Россия" },
+  { id: "china", label: "Китай" },
+  { id: "usa", label: "США" },
+  { id: "ukraine", label: "Украина" },
+  { id: "europe", label: "Европа" },
+];
+
+const RECENCY: { id: Recency; label: string }[] = [
+  { id: "hour", label: "Час" },
+  { id: "today", label: "Сегодня" },
+  { id: "3days", label: "3 дня" },
+  { id: "week", label: "Неделя" },
+  { id: "custom", label: "Свой период" },
+];
+
+const EMPTY_FILTERS: FeedFilters = {
+  recency: "today",
+  topics: [],
+  countries: [],
+  sources: [],
+  unreadOnly: false,
+  multiOnly: false,
+  attentionOnly: false,
+  mode: null,
+  sort: "fresh",
+};
+
+interface StoryPayload {
+  articles: {
+    id: string;
+    sourceName: string;
+    url: string;
+    title: string;
+    titleRu: string | null;
+    summary: string;
+    summaryRu: string | null;
+    body: string | null;
+    bodyRu: string | null;
+    publishedAt: string;
+    language: string;
+  }[];
+  differences: string;
+  origin: { sourceName: string; url: string; publishedAt: string; note: string };
+  needsKey: boolean;
+}
+
+function formatTime(iso: string) {
+  return new Intl.DateTimeFormat("ru-RU", {
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(new Date(iso));
+}
+
+function toggle<T>(list: T[], value: T): T[] {
+  return list.includes(value) ? list.filter((item) => item !== value) : [...list, value];
+}
+
+export function NewsApp() {
+  const [filters, setFilters] = useState<FeedFilters>(EMPTY_FILTERS);
+  const [draft, setDraft] = useState<FeedFilters>(EMPTY_FILTERS);
+  const [cards, setCards] = useState<ClusterCard[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settings, setSettings] = useState<PublicSettings | null>(null);
+  const [preview, setPreview] = useState<{
+    title: string;
+    description: string;
+    retelling: string;
+  } | null>(null);
+  const [story, setStory] = useState<StoryPayload | null>(null);
+  const [storyLoading, setStoryLoading] = useState(false);
+  const [status, setStatus] = useState("");
+  const feedRef = useRef<HTMLDivElement>(null);
+  const holdTimer = useRef<number | null>(null);
+  const held = useRef(false);
+
+  const query = useMemo(() => {
+    const params = new URLSearchParams();
+    params.set("recency", filters.recency);
+    if (filters.customFrom) params.set("from", filters.customFrom);
+    if (filters.customTo) params.set("to", filters.customTo);
+    if (filters.topics.length) params.set("topics", filters.topics.join(","));
+    if (filters.countries.length) params.set("countries", filters.countries.join(","));
+    if (filters.sources.length) params.set("sources", filters.sources.join(","));
+    if (filters.unreadOnly) params.set("unread", "1");
+    if (filters.multiOnly) params.set("multi", "1");
+    if (filters.attentionOnly) params.set("attention", "1");
+    if (filters.mode) params.set("mode", filters.mode);
+    if (filters.sort) params.set("sort", filters.sort);
+    return params.toString();
+  }, [filters]);
+
+  async function loadFeed() {
+    try {
+      const response = await fetch(`/api/feed?${query}`);
+      const data = (await response.json()) as { cards: ClusterCard[]; error?: string };
+      if (!response.ok) throw new Error(data.error || "Лента не загрузилась");
+      setCards(data.cards);
+      setError("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Лента не загрузилась");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/settings")
+      .then((response) => response.json())
+      .then((data: PublicSettings) => {
+        if (!cancelled) setSettings(data);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch(`/api/feed?${query}`)
+      .then(async (response) => {
+        const data = (await response.json()) as { cards: ClusterCard[]; error?: string };
+        if (!response.ok) throw new Error(data.error || "Лента не загрузилась");
+        if (!cancelled) {
+          setCards(data.cards);
+          setError("");
+        }
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setError(err instanceof Error ? err.message : "Лента не загрузилась");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [query]);
+
+  useEffect(() => {
+    if (!settings?.refreshMinutes) return;
+    const timer = window.setInterval(() => {
+      void refresh();
+    }, settings.refreshMinutes * 60 * 1000);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings?.refreshMinutes]);
+
+  async function refresh() {
+    setStatus("Обновляю ленты…");
+    try {
+      const response = await fetch("/api/refresh", { method: "POST" });
+      const data = (await response.json()) as {
+        added: number;
+        sources: { ok: boolean }[];
+      };
+      const failed = data.sources.filter((item) => !item.ok).length;
+      setStatus(
+        failed
+          ? `Добавлено ${data.added}. Не ответили источников: ${failed}.`
+          : `Лента обновлена, новых материалов: ${data.added}.`,
+      );
+      await loadFeed();
+    } catch {
+      setStatus("Обновить ленту не удалось.");
+    }
+  }
+
+  async function openPreview(card: ClusterCard) {
+    setPreview({
+      title: card.title,
+      description: card.summary || "Загружаю описание…",
+      retelling: "Готовлю короткий пересказ…",
+    });
+    const response = await fetch(`/api/story/${card.id}/preview`, { method: "POST" });
+    const data = (await response.json()) as {
+      title: string;
+      description: string;
+      retelling: string;
+    };
+    setPreview(data);
+  }
+
+  async function openStory(card: ClusterCard) {
+    setStoryLoading(true);
+    setStory(null);
+    try {
+      const response = await fetch(`/api/story/${card.id}`);
+      const data = (await response.json()) as StoryPayload;
+      setStory(data);
+      setCards((current) =>
+        current.map((item) => (item.id === card.id ? { ...item, viewed: true } : item)),
+      );
+    } finally {
+      setStoryLoading(false);
+    }
+  }
+
+  function onPointerDown(card: ClusterCard) {
+    held.current = false;
+    holdTimer.current = window.setTimeout(() => {
+      held.current = true;
+      void openPreview(card);
+    }, 480);
+  }
+
+  function onPointerUp(card: ClusterCard) {
+    if (holdTimer.current) window.clearTimeout(holdTimer.current);
+    if (!held.current) void openStory(card);
+  }
+
+  async function runAiButton() {
+    const action: AiButtonAction = settings?.aiButton || "important";
+    if (action === "unread") {
+      setFilters((current) => ({ ...current, unreadOnly: true, sort: "fresh" }));
+      setStatus("Показаны непросмотренные новости.");
+      return;
+    }
+    if (action === "attention") {
+      setFilters((current) => ({ ...current, attentionOnly: true, sort: "important" }));
+      setStatus("Показаны материалы с пометкой «Обратите внимание».");
+      return;
+    }
+    if (action === "smart") {
+      setFilters((current) => ({ ...current, sort: "important", unreadOnly: true }));
+      setStatus("Умная подборка: сначала непросмотренное и заметное.");
+      return;
+    }
+    setFilters((current) => ({ ...current, recency: "today", sort: "important" }));
+    setStatus("Показаны самые важные свежие новости за сегодня.");
+  }
+
+  return (
+    <div className="news-shell">
+      <header className="topbar">
+        <button className="icon-btn" onClick={() => void runAiButton()} aria-label="Действие ИИ">
+          <Sparkles size={18} />
+        </button>
+        <div className="brand">
+          <strong>Сводка</strong>
+          <span>новости выбранных изданий</span>
+        </div>
+        <div className="top-actions">
+          <button className="icon-btn" onClick={() => void refresh()} aria-label="Обновить">
+            <RefreshCw size={18} />
+          </button>
+          <button
+            className="icon-btn"
+            onClick={() => {
+              setDraft(filters);
+              setFilterOpen(true);
+            }}
+            aria-label="Фильтр"
+          >
+            <SlidersHorizontal size={18} />
+          </button>
+          <button className="icon-btn" onClick={() => setSettingsOpen(true)} aria-label="Настройки">
+            <Settings size={18} />
+          </button>
+        </div>
+      </header>
+
+      <div className="quick-row">
+        <button
+          className={!filters.mode ? "chip active" : "chip"}
+          onClick={() => setFilters((current) => ({ ...current, mode: null }))}
+        >
+          Все
+        </button>
+        <button
+          className={filters.mode === "ukraine" ? "chip active" : "chip"}
+          onClick={() => setFilters((current) => ({ ...current, mode: "ukraine" }))}
+        >
+          Война на Украине
+        </button>
+        <button
+          className={filters.mode === "laws" ? "chip active" : "chip"}
+          onClick={() => setFilters((current) => ({ ...current, mode: "laws" }))}
+        >
+          Законы РФ
+        </button>
+        {status ? <span className="status-line">{status}</span> : null}
+      </div>
+
+      <div className="feed-wrap">
+        <div className="feed" ref={feedRef}>
+          {loading ? <p className="empty">Собираю свежие материалы…</p> : null}
+          {error ? <p className="empty error">{error}</p> : null}
+          {!loading && !error && cards.length === 0 ? (
+            <p className="empty">По этим фильтрам новостей нет. Смените период или обновите ленту.</p>
+          ) : null}
+          <div className="card-grid">
+            {cards.map((card) => (
+              <article
+                key={card.id}
+                className="news-card"
+                onPointerDown={() => onPointerDown(card)}
+                onPointerUp={() => onPointerUp(card)}
+                onPointerLeave={() => {
+                  if (holdTimer.current) window.clearTimeout(holdTimer.current);
+                }}
+              >
+                <div
+                  className="card-photo"
+                  style={
+                    card.imageUrl
+                      ? { backgroundImage: `url("${card.imageUrl}")` }
+                      : undefined
+                  }
+                />
+                <div className="card-statuses">
+                  {card.viewed ? <span>Просмотрено</span> : null}
+                  {card.attention ? (
+                    <span className="hot">
+                      <Flame size={12} /> Обратите внимание
+                    </span>
+                  ) : null}
+                  {card.multiSource ? <span>Несколько изданий</span> : null}
+                  {card.translated || card.language !== "ru" ? <span>Перевод</span> : null}
+                  {card.hasOrigin ? <span>Есть источник</span> : null}
+                </div>
+                <div className="card-title">
+                  <h2>{card.title}</h2>
+                  <p>
+                    {card.sources.map((source) => source.name).join(" · ")} · {formatTime(card.publishedAt)}
+                  </p>
+                </div>
+              </article>
+            ))}
+          </div>
+        </div>
+        <input
+          className="feed-scroll"
+          type="range"
+          min={0}
+          max={100}
+          defaultValue={0}
+          aria-label="Прокрутка ленты"
+          onChange={(event) => {
+            const node = feedRef.current;
+            if (!node) return;
+            const max = node.scrollHeight - node.clientHeight;
+            node.scrollTop = (Number(event.target.value) / 100) * max;
+          }}
+        />
+      </div>
+
+      <ChatDock hasKey={Boolean(settings?.hasKey)} model={settings?.model || ""} />
+
+      {filterOpen ? (
+        <div className="overlay">
+          <button className="overlay-dim" aria-label="Закрыть фильтр" onClick={() => setFilterOpen(false)} />
+          <aside className="filter-panel">
+            <h2>Фильтр</h2>
+            <section>
+              <h3>Актуальность</h3>
+              <div className="chip-row">
+                {RECENCY.map((item) => (
+                  <button
+                    key={item.id}
+                    className={draft.recency === item.id ? "chip active" : "chip"}
+                    onClick={() => setDraft((current) => ({ ...current, recency: item.id }))}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+              {draft.recency === "custom" ? (
+                <div className="date-row">
+                  <Input
+                    type="datetime-local"
+                    value={draft.customFrom || ""}
+                    onChange={(event) =>
+                      setDraft((current) => ({ ...current, customFrom: event.target.value }))
+                    }
+                  />
+                  <Input
+                    type="datetime-local"
+                    value={draft.customTo || ""}
+                    onChange={(event) =>
+                      setDraft((current) => ({ ...current, customTo: event.target.value }))
+                    }
+                  />
+                </div>
+              ) : null}
+            </section>
+            <section>
+              <h3>Тема</h3>
+              <div className="chip-row">
+                {TOPICS.map((item) => (
+                  <button
+                    key={item.id}
+                    className={draft.topics.includes(item.id) ? "chip active" : "chip"}
+                    onClick={() =>
+                      setDraft((current) => ({ ...current, topics: toggle(current.topics, item.id) }))
+                    }
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            </section>
+            <section>
+              <h3>Страна</h3>
+              <div className="chip-row">
+                {COUNTRIES.map((item) => (
+                  <button
+                    key={item.id}
+                    className={draft.countries.includes(item.id) ? "chip active" : "chip"}
+                    onClick={() =>
+                      setDraft((current) => ({
+                        ...current,
+                        countries: toggle(current.countries, item.id),
+                      }))
+                    }
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            </section>
+            <section>
+              <h3>Источники</h3>
+              <div className="chip-row">
+                {(settings?.sources || []).map((source) => (
+                  <button
+                    key={source.id}
+                    className={draft.sources.includes(source.id) ? "chip active" : "chip"}
+                    onClick={() =>
+                      setDraft((current) => ({
+                        ...current,
+                        sources: toggle(current.sources, source.id),
+                      }))
+                    }
+                  >
+                    {source.name}
+                  </button>
+                ))}
+              </div>
+            </section>
+            <label className="check-row">
+              <Switch
+                checked={draft.unreadOnly}
+                onCheckedChange={(checked) =>
+                  setDraft((current) => ({ ...current, unreadOnly: Boolean(checked) }))
+                }
+              />
+              Только непросмотренные
+            </label>
+            <label className="check-row">
+              <Switch
+                checked={draft.multiOnly}
+                onCheckedChange={(checked) =>
+                  setDraft((current) => ({ ...current, multiOnly: Boolean(checked) }))
+                }
+              />
+              Только новости из нескольких изданий
+            </label>
+            <div className="filter-actions">
+              <Button variant="outline" className="round-btn" onClick={() => setFilterOpen(false)}>
+                Назад
+              </Button>
+              <Button
+                className="round-btn"
+                onClick={() => {
+                  setFilters(draft);
+                  setFilterOpen(false);
+                }}
+              >
+                Применить фильтр
+              </Button>
+            </div>
+          </aside>
+        </div>
+      ) : null}
+
+      {preview ? (
+        <div className="overlay center">
+          <button className="overlay-dim" aria-label="Закрыть" onClick={() => setPreview(null)} />
+          <div className="preview-card">
+            <h2>{preview.title}</h2>
+            <p className="muted">Краткое описание</p>
+            <p>{preview.description}</p>
+            <p className="muted">Короткий пересказ</p>
+            <p>{preview.retelling}</p>
+            <Button className="round-btn" onClick={() => setPreview(null)}>
+              Закрыть
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
+      {storyLoading || story ? (
+        <div className="overlay center">
+          <button
+            className="overlay-dim"
+            aria-label="Закрыть новость"
+            onClick={() => {
+              setStory(null);
+              setStoryLoading(false);
+            }}
+          />
+          <div className="story-card">
+            {storyLoading ? <p>Открываю новость и готовлю перевод…</p> : null}
+            {story ? (
+              <>
+                <h2>{story.articles[0]?.titleRu || story.articles[0]?.title}</h2>
+                {story.needsKey ? (
+                  <p className="muted">
+                    Текст не на русском. Чтобы перевести название, описание и статью, укажите ключ API в настройках.
+                  </p>
+                ) : null}
+                {story.articles.map((article) => (
+                  <section key={article.id} className="story-source">
+                    <h3>{article.sourceName}</h3>
+                    <p className="muted">{formatTime(article.publishedAt)}</p>
+                    <p>
+                      <strong>{article.titleRu || article.title}</strong>
+                    </p>
+                    {article.language !== "ru" ? <p className="original">Оригинал: {article.title}</p> : null}
+                    <p>{article.bodyRu || article.body || article.summaryRu || article.summary}</p>
+                    {!article.body && !article.bodyRu ? (
+                      <p className="muted">
+                        Полный текст страница не отдала. Показано описание из ленты, материал можно открыть по ссылке.
+                      </p>
+                    ) : null}
+                    {article.language !== "ru" && (article.body || article.summary) ? (
+                      <p className="original">
+                        Оригинал: {article.body || article.summary}
+                      </p>
+                    ) : null}
+                    <a href={article.url} target="_blank" rel="noreferrer">
+                      Открыть материал
+                    </a>
+                  </section>
+                ))}
+                <section>
+                  <h3>В чём разница</h3>
+                  <p className="pre">{story.differences}</p>
+                </section>
+                <section>
+                  <h3>Первоисточник</h3>
+                  <p>{story.origin.note}</p>
+                  <a href={story.origin.url} target="_blank" rel="noreferrer">
+                    {story.origin.sourceName}
+                  </a>
+                </section>
+                <Button className="round-btn" onClick={() => setStory(null)}>
+                  Закрыть
+                </Button>
+              </>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
+      {settingsOpen && settings ? (
+        <SettingsPanel
+          settings={settings}
+          onClose={() => setSettingsOpen(false)}
+          onSaved={(next) => {
+            setSettings(next);
+            setSettingsOpen(false);
+          }}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function SettingsPanel({
+  settings,
+  onClose,
+  onSaved,
+}: {
+  settings: PublicSettings;
+  onClose: () => void;
+  onSaved: (settings: PublicSettings) => void;
+}) {
+  const [provider, setProvider] = useState(settings.provider);
+  const [baseUrl, setBaseUrl] = useState(settings.baseUrl);
+  const [model, setModel] = useState(settings.model);
+  const [apiKey, setApiKey] = useState("");
+  const [aiButton, setAiButton] = useState(settings.aiButton);
+  const [refreshMinutes, setRefreshMinutes] = useState(settings.refreshMinutes);
+  const [attentionEnabled, setAttentionEnabled] = useState(settings.attentionEnabled);
+  const [sources, setSources] = useState(settings.sources);
+  const [newName, setNewName] = useState("");
+  const [newUrl, setNewUrl] = useState("");
+  const [error, setError] = useState("");
+
+  async function save() {
+    setError("");
+    const response = await fetch("/api/settings", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        provider,
+        baseUrl,
+        model,
+        apiKey: apiKey || undefined,
+        aiButton,
+        refreshMinutes,
+        attentionEnabled,
+        sources: sources.map((source) => ({ id: source.id, enabled: source.enabled })),
+      }),
+    });
+    const data = (await response.json()) as PublicSettings & { error?: string };
+    if (!response.ok) {
+      setError(data.error || "Не удалось сохранить");
+      return;
+    }
+    onSaved(data);
+  }
+
+  async function addSource() {
+    const response = await fetch("/api/settings", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ addSource: { name: newName, feedUrl: newUrl } }),
+    });
+    const data = (await response.json()) as PublicSettings;
+    setSources(data.sources);
+    setNewName("");
+    setNewUrl("");
+  }
+
+  return (
+    <div className="overlay center">
+      <button className="overlay-dim" aria-label="Закрыть настройки" onClick={onClose} />
+      <div className="settings-card">
+        <h2>Настройки</h2>
+        <Label>Провайдер</Label>
+        <select value={provider} onChange={(event) => setProvider(event.target.value as PublicSettings["provider"])}>
+          <option value="openai">OpenAI</option>
+          <option value="anthropic">Anthropic</option>
+          <option value="google">Google</option>
+          <option value="xai">xAI</option>
+          <option value="openrouter">OpenRouter</option>
+          <option value="custom">Свой адрес, совместимый с OpenAI</option>
+        </select>
+        <Label>Адрес API, если нужен свой</Label>
+        <Input value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://api.openai.com/v1" />
+        <Label>Модель</Label>
+        <Input value={model} onChange={(event) => setModel(event.target.value)} />
+        <Label>Ключ API {settings.hasKey ? `(сохранён ${settings.keyHint})` : ""}</Label>
+        <Input
+          type="password"
+          value={apiKey}
+          onChange={(event) => setApiKey(event.target.value)}
+          placeholder="Вставьте ключ. Пустое поле оставит прежний."
+        />
+        <Label>Кнопка ИИ на главном экране</Label>
+        <select value={aiButton} onChange={(event) => setAiButton(event.target.value as AiButtonAction)}>
+          <option value="important">Самые важные свежие новости</option>
+          <option value="smart">Умная фильтрация</option>
+          <option value="unread">Только непросмотренные</option>
+          <option value="attention">Только «Обратите внимание»</option>
+        </select>
+        <Label>Обновление ленты, минуты</Label>
+        <Input
+          type="number"
+          value={refreshMinutes}
+          onChange={(event) => setRefreshMinutes(Number(event.target.value))}
+        />
+        <label className="check-row">
+          <Switch checked={attentionEnabled} onCheckedChange={(checked) => setAttentionEnabled(Boolean(checked))} />
+          Помечать острые новости
+        </label>
+        <h3>Источники</h3>
+        <div className="source-list">
+          {sources.map((source) => (
+            <label key={source.id} className="check-row">
+              <Switch
+                checked={source.enabled}
+                onCheckedChange={(checked) =>
+                  setSources((current) =>
+                    current.map((item) =>
+                      item.id === source.id ? { ...item, enabled: Boolean(checked) } : item,
+                    ),
+                  )
+                }
+              />
+              <span>
+                {source.name}
+                {source.note ? <small>{source.note}</small> : null}
+              </span>
+            </label>
+          ))}
+        </div>
+        <div className="date-row">
+          <Input value={newName} onChange={(event) => setNewName(event.target.value)} placeholder="Название издания" />
+          <Input value={newUrl} onChange={(event) => setNewUrl(event.target.value)} placeholder="Адрес RSS" />
+          <Button variant="outline" onClick={() => void addSource()}>
+            Добавить
+          </Button>
+        </div>
+        {error ? <p className="error">{error}</p> : null}
+        <div className="filter-actions">
+          <Button variant="outline" className="round-btn" onClick={onClose}>
+            Назад
+          </Button>
+          <Button className="round-btn" onClick={() => void save()}>
+            Сохранить
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ChatDock({ hasKey, model }: { hasKey: boolean; model: string }) {
+  const [open, setOpen] = useState(false);
+  const [threadId, setThreadId] = useState("main");
+  const [threads, setThreads] = useState<ChatThread[]>([]);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [text, setText] = useState("");
+  const [mode, setMode] = useState<AgentMode>("chat");
+  const [complexity, setComplexity] = useState<Complexity>("normal");
+  const [modelDraft, setModelDraft] = useState<string | null>(null);
+  const modelName = modelDraft ?? model;
+  const [busy, setBusy] = useState(false);
+  const logRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    void fetch(`/api/chat?thread=${threadId}`)
+      .then((response) => response.json())
+      .then((data: { threads: ChatThread[]; messages: ChatMessage[] }) => {
+        setThreads(data.threads);
+        setMessages(data.messages);
+      });
+  }, [threadId]);
+
+  useEffect(() => {
+    const node = logRef.current;
+    if (node) node.scrollTop = node.scrollHeight;
+  }, [messages, open]);
+
+  async function send() {
+    if (!text.trim() || busy) return;
+    setBusy(true);
+    const response = await fetch("/api/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        threadId,
+        message: text,
+        mode,
+        complexity,
+        model: modelName,
+      }),
+    });
+    const data = (await response.json()) as { threads: ChatThread[]; messages: ChatMessage[] };
+    setThreads(data.threads);
+    setMessages(data.messages);
+    setText("");
+    setBusy(false);
+  }
+
+  return (
+    <section className={open ? "chat-dock" : "chat-dock collapsed"}>
+      <div className="chat-head">
+        <button className="text-btn" onClick={() => setOpen((value) => !value)}>
+          {open ? "Свернуть чат" : "Чат с ИИ"}
+        </button>
+        <div className={open ? "chat-controls" : "chat-controls collapsed-controls"}>
+          <select value={threadId} onChange={(event) => setThreadId(event.target.value)}>
+            {threads.map((thread) => (
+              <option key={thread.id} value={thread.id}>
+                {thread.parentId ? `Подчат: ${thread.title}` : thread.title}
+              </option>
+            ))}
+          </select>
+          <select value={mode} onChange={(event) => setMode(event.target.value as AgentMode)}>
+            <option value="chat">Обычный</option>
+            <option value="deep">Глубокий поиск</option>
+            <option value="science">Научный</option>
+            <option value="plan">План</option>
+          </select>
+          <select value={complexity} onChange={(event) => setComplexity(event.target.value as Complexity)}>
+            <option value="brief">Кратко</option>
+            <option value="normal">Обычно</option>
+            <option value="deep">Подробно</option>
+          </select>
+          <Input value={modelName} onChange={(event) => setModelDraft(event.target.value)} aria-label="Модель" />
+        </div>
+      </div>
+      {open ? (
+        <>
+          <div className="chat-log" ref={logRef}>
+            {!hasKey ? (
+              <p className="muted">Чтобы чат отвечал, укажите ключ API в настройках. Лента работает и без ключа.</p>
+            ) : null}
+            {messages.map((message) => (
+              <p key={message.id} className={message.role}>
+                {message.content}
+              </p>
+            ))}
+          </div>
+          <div className="chat-input">
+            <Textarea
+              value={text}
+              onChange={(event) => setText(event.target.value)}
+              placeholder="Например: дай 10 статей про устройство ИИ — 5 научно-популярных, 3 для научного сообщества и 2 совсем простых"
+            />
+            <Button className="round-btn" onClick={() => void send()} disabled={busy}>
+              {busy ? "Думаю…" : "Отправить"}
+            </Button>
+          </div>
+        </>
+      ) : null}
+    </section>
+  );
+}
