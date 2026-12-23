@@ -134,14 +134,12 @@ const RULES: {
   {
     id: "thought",
     words: [
-      "философ",
       "справедлив",
       "этик",
       "морал",
       "порок",
       "эволюц",
       "смысл",
-      "philosophy",
       "ethic",
       "moral",
       "evolution",
@@ -200,6 +198,21 @@ const RULES: {
       { id: "stats", words: ["статистик", "вероятн", "выборк", "statistic", "probability"] },
       { id: "english", words: ["английск", "english language", "grammar", "vocabulary"] },
     ],
+  },
+  {
+    id: "philosophy",
+    words: [
+      "философ",
+      "метафиз",
+      "онтолог",
+      "экзистенц",
+      "стоиц",
+      "philosophy",
+      "philosopher",
+      "existential",
+      "stoic",
+    ],
+    subs: [],
   },
   {
     id: "past",
@@ -277,6 +290,7 @@ export const INTERESTS: { id: InterestId; label: string; subs: { id: InterestSub
       { id: "english", label: "Английский" },
     ],
   },
+  { id: "philosophy", label: "Философия", subs: [] },
   {
     id: "past",
     label: "Прошлое",

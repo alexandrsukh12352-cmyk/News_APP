@@ -2,6 +2,7 @@ import { fetchArticleImage } from "./article";
 import { classify } from "./classify";
 import { clusterArticles } from "./cluster";
 import { classifyInterests } from "./interests";
+import { platformJunk } from "./platform";
 import {
   listArticles,
   listSources,
@@ -17,7 +18,9 @@ import { hiddenIds, learnHiddenEnabled, looksMuted, muteTags, muteTokens } from 
 import type { ArticleRecord, ClusterCard, FeedFilters, InterestId, SourceDef } from "./types";
 
 let refreshing: Promise<RefreshResult> | null = null;
-let refreshingScope: "interests" | "all" | null = null;
+export type RefreshScope = "interests" | "platforms" | "all";
+
+let refreshingScope: RefreshScope | null = null;
 
 export interface RefreshResult {
   added: number;
@@ -26,7 +29,7 @@ export interface RefreshResult {
   translationError?: string;
 }
 
-export async function refreshFeeds(scope: "interests" | "all" = "all"): Promise<RefreshResult> {
+export async function refreshFeeds(scope: RefreshScope = "all"): Promise<RefreshResult> {
   if (refreshing && (refreshingScope === "all" || refreshingScope === scope)) return refreshing;
   if (refreshing) await refreshing;
   refreshingScope = scope;
@@ -37,10 +40,13 @@ export async function refreshFeeds(scope: "interests" | "all" = "all"): Promise<
   return refreshing;
 }
 
-async function runRefresh(scope: "interests" | "all"): Promise<RefreshResult> {
-  const sources = (await listSources()).filter(
-    (source) => source.enabled && (scope === "all" || source.shelf === "interest"),
-  );
+async function runRefresh(scope: RefreshScope): Promise<RefreshResult> {
+  const sources = (await listSources()).filter((source) => {
+    if (!source.enabled) return false;
+    if (scope === "interests") return source.shelf === "interest";
+    if (scope === "platforms") return source.shelf === "platform";
+    return true;
+  });
   const settings = await publicSettings();
   const existing = new Map((await listArticles()).map((article) => [article.id, article]));
   const report: RefreshResult["sources"] = [];
@@ -66,6 +72,7 @@ async function runRefresh(scope: "interests" | "all"): Promise<RefreshResult> {
       const items = entry.items;
       let count = 0;
       for (const item of items.slice(0, 80)) {
+        if (source.shelf === "platform" && platformJunk(item.title, item.summary)) continue;
         const id = hashId(`${source.id}|${item.url}`);
         const previous = existing.get(id);
         if (previous) {
@@ -232,13 +239,16 @@ function inRecency(iso: string, filters: FeedFilters): boolean {
   return true;
 }
 
-function sourceShelf(source: SourceDef | undefined): "news" | "interest" {
-  return source?.shelf === "interest" ? "interest" : "news";
+function sourceShelf(source: SourceDef | undefined): "news" | "interest" | "platform" {
+  if (source?.shelf === "interest") return "interest";
+  if (source?.shelf === "platform") return "platform";
+  return "news";
 }
 
 export async function buildCards(filters: FeedFilters): Promise<ClusterCard[]> {
   const sourceMap = new Map((await listSources()).map((source) => [source.id, source]));
   const shelf = filters.shelf === "interests" ? "interests" : "news";
+  const lane = filters.lane === "platforms" ? "platforms" : "main";
   const articles = (await listArticles()).filter((article) => {
     if (!inRecency(article.publishedAt, filters)) return false;
     if (filters.sources.length && !filters.sources.includes(article.sourceId)) return false;
@@ -246,9 +256,18 @@ export async function buildCards(filters: FeedFilters): Promise<ClusterCard[]> {
     const title = article.titleRu || article.title;
     const text = `${title} ${article.summaryRu || article.summary}`;
     const interestMarks = classifyInterests(title, source?.interests || []);
-    if (shelf === "news" && sourceShelf(source) === "interest") return false;
+    const shelfName = sourceShelf(source);
+    if (lane === "platforms") {
+      if (shelfName !== "platform") return false;
+      if (platformJunk(article.title, article.summary)) return false;
+      if (shelf === "news" && source?.id === "dzen-culture") return false;
+      if (shelf === "interests" && source?.id === "dzen-politics") return false;
+    } else if (shelfName === "platform") {
+      return false;
+    }
+    if (lane === "main" && shelf === "news" && shelfName === "interest") return false;
     if (shelf === "interests") {
-      if (!interestMarks.interests.length) return false;
+      if (lane === "main" && !interestMarks.interests.length) return false;
       if (
         filters.interests?.length &&
         !interestMarks.interests.some((item) => filters.interests?.includes(item))

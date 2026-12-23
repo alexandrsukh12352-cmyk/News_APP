@@ -23,6 +23,7 @@ import type {
   AiButtonAction,
   ChatMessage,
   ChatThread,
+  ChatUsageView,
   ClusterCard,
   Complexity,
   Country,
@@ -31,6 +32,7 @@ import type {
   PublicSettings,
   Recency,
   ScienceTag,
+  SourceDef,
   Topic,
 } from "@/lib/types";
 
@@ -72,6 +74,7 @@ const EMPTY_FILTERS: FeedFilters = {
   attentionOnly: false,
   mode: null,
   shelf: "news",
+  lane: "main",
   interests: [],
   interestSubs: [],
   sort: "fresh",
@@ -263,6 +266,7 @@ export function NewsApp() {
     if (filters.attentionOnly) params.set("attention", "1");
     if (filters.mode) params.set("mode", filters.mode);
     if (filters.shelf === "interests") params.set("shelf", "interests");
+    if (filters.lane === "platforms") params.set("lane", "platforms");
     if (filters.interests?.length) params.set("interests", filters.interests.join(","));
     if (filters.interestSubs?.length) params.set("subs", filters.interestSubs.join(","));
     if (filters.sort) params.set("sort", filters.sort);
@@ -291,7 +295,7 @@ export function NewsApp() {
         collecting.current = true;
         setLoading(true);
         setStatus("Собираю материалы…");
-        void refresh(queryRef.current.includes("shelf=interests") ? "interests" : "all").finally(() => {
+        void refresh(refreshScopeOf(queryRef.current)).finally(() => {
           collecting.current = false;
           setLoading(false);
         });
@@ -342,7 +346,7 @@ export function NewsApp() {
             collecting.current = true;
             setLoading(true);
             setStatus("Собираю материалы…");
-            void refresh(query.includes("shelf=interests") ? "interests" : "all").finally(() => {
+            void refresh(refreshScopeOf(query)).finally(() => {
               collecting.current = false;
               if (!cancelled) setLoading(false);
             });
@@ -422,12 +426,13 @@ export function NewsApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings?.refreshMinutes]);
 
-  async function refresh(scope: "all" | "interests" = "all") {
+  async function refresh(scope: "all" | "interests" | "platforms" = "all") {
     setStatus("Обновляю ленты…");
     try {
-      const response = await fetch(scope === "interests" ? "/api/refresh?shelf=interests" : "/api/refresh", {
-        method: "POST",
-      });
+      const response = await fetch(
+        scope === "all" ? "/api/refresh" : `/api/refresh?shelf=${scope}`,
+        { method: "POST" },
+      );
       const data = await readJson<{
         added?: number;
         sources?: { ok: boolean }[];
@@ -548,6 +553,7 @@ export function NewsApp() {
   return (
     <div className="news-shell">
       <DesktopChrome />
+      {tab === "feed" && !settingsOpen ? (
       <header className="topbar">
         <button
           className="icon-btn"
@@ -570,7 +576,11 @@ export function NewsApp() {
           <span>новости выбранных изданий</span>
         </div>
         <div className="top-actions">
-          <button className="icon-btn" onClick={() => void refresh()} aria-label="Обновить">
+          <button
+            className="icon-btn"
+            onClick={() => void refresh(refreshScopeOf(query))}
+            aria-label="Обновить"
+          >
             <RefreshCw size={18} />
           </button>
           <button
@@ -586,15 +596,17 @@ export function NewsApp() {
           </button>
         </div>
       </header>
+      ) : null}
 
       <div className={tab === "feed" ? "feed-pane" : "feed-pane is-hidden"}>
-      <div className="quick-row">
+      <div className="quick-row mode-row">
         <button
           className={filters.shelf !== "interests" ? "chip active" : "chip"}
           onClick={() =>
             setFilters((current) => ({
               ...current,
               shelf: "news",
+              lane: "main",
               interests: [],
               interestSubs: [],
               recency: current.shelf === "interests" ? "today" : current.recency,
@@ -609,6 +621,7 @@ export function NewsApp() {
             setFilters((current) => ({
               ...current,
               shelf: "interests",
+              lane: "main",
               mode: null,
               topics: [],
               tags: [],
@@ -618,21 +631,29 @@ export function NewsApp() {
         >
           Интересы
         </button>
+        {status ? <span className="status-line">{status}</span> : null}
+      </div>
+      <div className="quick-row">
         {filters.shelf === "interests" ? (
           <>
             <button
-              className={!filters.interests?.length ? "chip active" : "chip"}
-              onClick={() => setFilters((current) => ({ ...current, interests: [], interestSubs: [] }))}
+              className={filters.lane !== "platforms" && !filters.interests?.length ? "chip active" : "chip"}
+              onClick={() =>
+                setFilters((current) => ({ ...current, lane: "main", interests: [], interestSubs: [] }))
+              }
             >
               Все
             </button>
             {INTERESTS.map((item) => (
               <button
                 key={item.id}
-                className={filters.interests?.includes(item.id) ? "chip active" : "chip"}
+                className={
+                  filters.lane !== "platforms" && filters.interests?.includes(item.id) ? "chip active" : "chip"
+                }
                 onClick={() =>
                   setFilters((current) => ({
                     ...current,
+                    lane: "main",
                     interests: toggle(current.interests || [], item.id),
                     interestSubs: [],
                   }))
@@ -645,26 +666,38 @@ export function NewsApp() {
         ) : (
           <>
             <button
-              className={!filters.mode ? "chip active" : "chip"}
-              onClick={() => setFilters((current) => ({ ...current, mode: null }))}
+              className={filters.lane !== "platforms" && !filters.mode ? "chip active" : "chip"}
+              onClick={() => setFilters((current) => ({ ...current, lane: "main", mode: null }))}
             >
               Все
             </button>
             <button
-              className={filters.mode === "ukraine" ? "chip active" : "chip"}
-              onClick={() => setFilters((current) => ({ ...current, mode: "ukraine" }))}
+              className={filters.lane !== "platforms" && filters.mode === "ukraine" ? "chip active" : "chip"}
+              onClick={() => setFilters((current) => ({ ...current, lane: "main", mode: "ukraine" }))}
             >
               Война на Украине
             </button>
             <button
-              className={filters.mode === "laws" ? "chip active" : "chip"}
-              onClick={() => setFilters((current) => ({ ...current, mode: "laws" }))}
+              className={filters.lane !== "platforms" && filters.mode === "laws" ? "chip active" : "chip"}
+              onClick={() => setFilters((current) => ({ ...current, lane: "main", mode: "laws" }))}
             >
               Законы РФ
             </button>
           </>
         )}
-        {status ? <span className="status-line">{status}</span> : null}
+        <button
+          className={filters.lane === "platforms" ? "chip active" : "chip"}
+          onClick={() =>
+            setFilters((current) => ({
+              ...current,
+              lane: "platforms",
+              mode: null,
+              recency: current.recency === "today" || current.recency === "hour" ? "week" : current.recency,
+            }))
+          }
+        >
+          Площадки
+        </button>
       </div>
       {filters.shelf === "interests" && filters.interests?.length === 1 ? (
         <div className="quick-row sub-row">
@@ -716,9 +749,11 @@ export function NewsApp() {
           {error && loadedQuery === query ? <p className="empty error">{error}</p> : null}
           {loadedQuery === query && !loading && !error && cards.length === 0 ? (
             <p className="empty">
-              {filters.shelf === "interests"
-                ? "По этим интересам пока пусто. Обновите ленту или смените период."
-                : "По этим фильтрам новостей нет. Смените период или обновите ленту."}
+              {filters.lane === "platforms"
+                ? "На площадках пока пусто. Обновите ленту или смените период. Мусорные заголовки сюда не попадают."
+                : filters.shelf === "interests"
+                  ? "По этим интересам пока пусто. Обновите ленту или смените период."
+                  : "По этим фильтрам новостей нет. Смените период или обновите ленту."}
             </p>
           ) : null}
           <div className="card-grid">
@@ -756,6 +791,7 @@ export function NewsApp() {
                   Скрыть
                 </button>
                 <div className="card-statuses">
+                  {card.sources.some((source) => source.id === "panorama") ? <span>Сатира</span> : null}
                   {card.attention ? (
                     <span className="hot">
                       <Flame size={12} /> Обратите внимание
@@ -791,7 +827,17 @@ export function NewsApp() {
       </div>
 
       {tab === "chat" ? (
-        <ChatDock hasKey={Boolean(settings?.hasKey)} model={settings?.model || ""} />
+        <ChatDock
+          hasKey={Boolean(settings?.hasKey)}
+          model={settings?.model || ""}
+          onSettings={() => {
+            setSettingsOpen(true);
+            void fetch("/api/settings")
+              .then((response) => readJson<PublicSettings>(response))
+              .then((data) => setSettings(data))
+              .catch(() => undefined);
+          }}
+        />
       ) : null}
 
       {settingsOpen && settings ? (
@@ -830,6 +876,7 @@ export function NewsApp() {
           <aside className="filter-panel">
             <div className="filter-scroll">
             <h2>Фильтр</h2>
+            <p className="muted">{filterCaption(draft)}</p>
             <section>
               <h3>Актуальность</h3>
               <div className="chip-row">
@@ -862,61 +909,92 @@ export function NewsApp() {
                 </div>
               ) : null}
             </section>
-            <section>
-              <h3>Тема</h3>
-              <div className="chip-row">
-                {TOPICS.map((item) => (
-                  <button
-                    key={item.id}
-                    className={draft.topics.includes(item.id) ? "chip active" : "chip"}
-                    onClick={() =>
-                      setDraft((current) => ({ ...current, topics: toggle(current.topics, item.id) }))
-                    }
-                  >
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-            </section>
-            <section>
-              <h3>Наука</h3>
-              <div className="chip-row">
-                {SCIENCE_TAGS.map(([id, label]) => (
-                  <button
-                    key={id}
-                    className={draft.tags.includes(id) ? "chip active" : "chip"}
-                    onClick={() =>
-                      setDraft((current) => ({ ...current, tags: toggle(current.tags, id) }))
-                    }
-                  >
-                    #{label}
-                  </button>
-                ))}
-              </div>
-            </section>
-            <section>
-              <h3>Страна</h3>
-              <div className="chip-row">
-                {COUNTRIES.map((item) => (
-                  <button
-                    key={item.id}
-                    className={draft.countries.includes(item.id) ? "chip active" : "chip"}
-                    onClick={() =>
-                      setDraft((current) => ({
-                        ...current,
-                        countries: toggle(current.countries, item.id),
-                      }))
-                    }
-                  >
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-            </section>
+            {draft.shelf !== "interests" && draft.lane !== "platforms" && !draft.mode ? (
+              <>
+                <section>
+                  <h3>Тема</h3>
+                  <div className="chip-row">
+                    {TOPICS.map((item) => (
+                      <button
+                        key={item.id}
+                        className={draft.topics.includes(item.id) ? "chip active" : "chip"}
+                        onClick={() =>
+                          setDraft((current) => ({ ...current, topics: toggle(current.topics, item.id) }))
+                        }
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
+                </section>
+                <section>
+                  <h3>Наука</h3>
+                  <div className="chip-row">
+                    {SCIENCE_TAGS.map(([id, label]) => (
+                      <button
+                        key={id}
+                        className={draft.tags.includes(id) ? "chip active" : "chip"}
+                        onClick={() =>
+                          setDraft((current) => ({ ...current, tags: toggle(current.tags, id) }))
+                        }
+                      >
+                        #{label}
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              </>
+            ) : null}
+            {draft.shelf !== "interests" && draft.lane !== "platforms" ? (
+              <section>
+                <h3>Страна</h3>
+                <div className="chip-row">
+                  {COUNTRIES.map((item) => (
+                    <button
+                      key={item.id}
+                      className={draft.countries.includes(item.id) ? "chip active" : "chip"}
+                      onClick={() =>
+                        setDraft((current) => ({
+                          ...current,
+                          countries: toggle(current.countries, item.id),
+                        }))
+                      }
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </section>
+            ) : null}
+            {draft.shelf === "interests" && draft.lane !== "platforms" ? (
+              <section>
+                <h3>Интерес</h3>
+                <div className="chip-row">
+                  {INTERESTS.map((item) => (
+                    <button
+                      key={item.id}
+                      className={draft.interests?.includes(item.id) ? "chip active" : "chip"}
+                      onClick={() =>
+                        setDraft((current) => ({
+                          ...current,
+                          interests: toggle(current.interests || [], item.id),
+                          interestSubs: [],
+                        }))
+                      }
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </section>
+            ) : null}
+            {draft.lane === "platforms" ? (
+              <p className="muted">Площадки уже очищены от пустых, рекламных и крикливых заголовков.</p>
+            ) : null}
             <section>
               <h3>Источники</h3>
               <div className="chip-row">
-                {(settings?.sources || []).map((source) => (
+                {sourcesForFilter(settings?.sources || [], draft).map((source) => (
                   <button
                     key={source.id}
                     className={draft.sources.includes(source.id) ? "chip active" : "chip"}
@@ -941,15 +1019,17 @@ export function NewsApp() {
               />
               Только непросмотренные
             </label>
-            <label className="check-row">
-              <Switch
-                checked={draft.multiOnly}
-                onCheckedChange={(checked) =>
-                  setDraft((current) => ({ ...current, multiOnly: Boolean(checked) }))
-                }
-              />
-              Только новости из нескольких изданий
-            </label>
+            {draft.shelf !== "interests" && draft.lane !== "platforms" ? (
+              <label className="check-row">
+                <Switch
+                  checked={draft.multiOnly}
+                  onCheckedChange={(checked) =>
+                    setDraft((current) => ({ ...current, multiOnly: Boolean(checked) }))
+                  }
+                />
+                Только новости из нескольких изданий
+              </label>
+            ) : null}
             </div>
             <div className="filter-actions">
               <Button variant="outline" className="round-btn" onClick={() => setFilterOpen(false)}>
@@ -1067,15 +1147,47 @@ export function NewsApp() {
   );
 }
 
+function refreshScopeOf(query: string): "all" | "interests" | "platforms" {
+  if (query.includes("lane=platforms")) return "platforms";
+  if (query.includes("shelf=interests")) return "interests";
+  return "all";
+}
+
+function filterCaption(filters: FeedFilters): string {
+  if (filters.lane === "platforms" && filters.shelf === "interests") return "Площадки в интересах";
+  if (filters.lane === "platforms") return "Площадки в новостях";
+  if (filters.shelf === "interests") return "Лента интересов";
+  if (filters.mode === "ukraine") return "Война на Украине";
+  if (filters.mode === "laws") return "Законы РФ";
+  return "Обычные новости";
+}
+
+function sourcesForFilter(sources: SourceDef[], filters: FeedFilters): SourceDef[] {
+  return sources.filter((source) => {
+    if (filters.lane === "platforms") return source.shelf === "platform";
+    if (filters.shelf === "interests") {
+      if (source.shelf !== "interest") return false;
+      if (!filters.interests?.length || !source.interests?.length) return true;
+      return source.interests.some((item) => filters.interests?.includes(item));
+    }
+    return source.shelf !== "interest" && source.shelf !== "platform";
+  });
+}
+
 function activeFilterCount(filters: FeedFilters): number {
   let count = 0;
-  if (filters.recency !== "today") count += 1;
-  if (filters.topics.length) count += 1;
-  if (filters.tags.length) count += 1;
-  if (filters.countries.length) count += 1;
+  const defaultRecency = filters.shelf === "interests" || filters.lane === "platforms" ? "week" : "today";
+  if (filters.recency !== defaultRecency) count += 1;
+  if (filters.shelf !== "interests" && filters.lane !== "platforms" && !filters.mode && filters.topics.length) {
+    count += 1;
+  }
+  if (filters.shelf !== "interests" && filters.lane !== "platforms" && !filters.mode && filters.tags.length) {
+    count += 1;
+  }
+  if (filters.shelf !== "interests" && filters.lane !== "platforms" && filters.countries.length) count += 1;
   if (filters.sources.length) count += 1;
   if (filters.unreadOnly) count += 1;
-  if (filters.multiOnly) count += 1;
+  if (filters.shelf !== "interests" && filters.lane !== "platforms" && filters.multiOnly) count += 1;
   if (filters.attentionOnly) count += 1;
   if (filters.mode) count += 1;
   if (filters.sort === "important") count += 1;
@@ -1310,24 +1422,52 @@ function SettingsPanel({
   );
 }
 
-function ChatDock({ hasKey, model }: { hasKey: boolean; model: string }) {
+function formatTokens(value: number): string {
+  return new Intl.NumberFormat("ru-RU").format(value);
+}
+
+function ChatDock({
+  hasKey,
+  model,
+  onSettings,
+}: {
+  hasKey: boolean;
+  model: string;
+  onSettings: () => void;
+}) {
   const [threadId, setThreadId] = useState("main");
   const [threads, setThreads] = useState<ChatThread[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [usage, setUsage] = useState<ChatUsageView | null>(null);
   const [text, setText] = useState("");
   const [mode, setMode] = useState<AgentMode>("chat");
   const [complexity, setComplexity] = useState<Complexity>("normal");
-  const [modelDraft, setModelDraft] = useState<string | null>(null);
-  const modelName = modelDraft ?? model;
   const [busy, setBusy] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const logRef = useRef<HTMLDivElement>(null);
+  const current = threads.find((thread) => thread.id === threadId);
+
+  function applyChat(data: {
+    threads?: ChatThread[];
+    messages?: ChatMessage[];
+    usage?: ChatUsageView;
+    error?: string;
+  }) {
+    if (data.threads) setThreads(data.threads);
+    if (data.messages) setMessages(data.messages);
+    if (data.usage) setUsage(data.usage);
+  }
 
   useEffect(() => {
     void fetch(`/api/chat?thread=${threadId}`)
-      .then((response) => readJson<{ threads: ChatThread[]; messages: ChatMessage[] }>(response))
+      .then((response) =>
+        readJson<{ threads: ChatThread[]; messages: ChatMessage[]; usage?: ChatUsageView }>(response),
+      )
       .then((data) => {
-        setThreads(data.threads || []);
-        setMessages(data.messages || []);
+        applyChat(data);
+        if (data.threads?.length && !data.threads.some((thread) => thread.id === threadId)) {
+          setThreadId(data.threads[0].id);
+        }
       })
       .catch(() => undefined);
   }, [threadId]);
@@ -1335,32 +1475,43 @@ function ChatDock({ hasKey, model }: { hasKey: boolean; model: string }) {
   useEffect(() => {
     const node = logRef.current;
     if (node) node.scrollTop = node.scrollHeight;
-  }, [messages]);
+  }, [messages, busy]);
 
   async function send() {
     if (!text.trim() || busy) return;
+    const outgoing = text.trim();
     setBusy(true);
+    setText("");
+    setMessages((currentMessages) => [
+      ...currentMessages,
+      {
+        id: `local-${Date.now()}`,
+        role: "user",
+        content: outgoing,
+        createdAt: new Date().toISOString(),
+      },
+    ]);
     const response = await fetch("/api/chat", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         threadId,
-        message: text,
+        message: outgoing,
         mode,
         complexity,
-        model: modelName,
+        model,
       }),
     });
     const data = await readJson<{
       threads?: ChatThread[];
       messages?: ChatMessage[];
+      usage?: ChatUsageView;
       error?: string;
     }>(response);
-    if (data.threads) setThreads(data.threads);
-    if (data.messages) setMessages(data.messages);
-    if (!response.ok && data.error) {
-      setMessages((current) => [
-        ...current,
+    applyChat(data);
+    if (!response.ok && data.error && !data.messages) {
+      setMessages((currentMessages) => [
+        ...currentMessages,
         {
           id: `limit-${Date.now()}`,
           role: "assistant",
@@ -1368,57 +1519,149 @@ function ChatDock({ hasKey, model }: { hasKey: boolean; model: string }) {
           createdAt: new Date().toISOString(),
         },
       ]);
-    } else {
-      setText("");
     }
     setBusy(false);
   }
 
+  async function createChat() {
+    const response = await fetch("/api/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "create", mode }),
+    });
+    const data = await readJson<{
+      threads?: ChatThread[];
+      messages?: ChatMessage[];
+      usage?: ChatUsageView;
+    }>(response);
+    applyChat(data);
+    if (data.threads?.[0]) setThreadId(data.threads[0].id);
+    setHistoryOpen(false);
+  }
+
+  async function removeChat(id: string) {
+    const response = await fetch(`/api/chat?thread=${encodeURIComponent(id)}`, { method: "DELETE" });
+    const data = await readJson<{
+      threads?: ChatThread[];
+      messages?: ChatMessage[];
+      usage?: ChatUsageView;
+    }>(response);
+    applyChat(data);
+    if (data.threads?.[0]) setThreadId(data.threads[0].id);
+  }
+
   return (
-    <section className="chat-dock chat-page">
-      <div className="chat-head">
-        <strong>Чат ИИ</strong>
-        <div className="chat-controls">
-          <select value={threadId} onChange={(event) => setThreadId(event.target.value)}>
-            {threads.map((thread) => (
-              <option key={thread.id} value={thread.id}>
-                {thread.parentId ? `Подчат: ${thread.title}` : thread.title}
-              </option>
-            ))}
-          </select>
-          <select value={mode} onChange={(event) => setMode(event.target.value as AgentMode)}>
-            <option value="chat">Обычный</option>
-            <option value="deep">Глубокий поиск</option>
-            <option value="science">Научный</option>
-            <option value="plan">План</option>
-          </select>
-          <select value={complexity} onChange={(event) => setComplexity(event.target.value as Complexity)}>
-            <option value="brief">Кратко</option>
-            <option value="normal">Обычно</option>
-            <option value="deep">Подробно</option>
-          </select>
-          <Input value={modelName} onChange={(event) => setModelDraft(event.target.value)} aria-label="Модель" />
+    <section className="chat-shell">
+      <aside className={historyOpen ? "chat-history open" : "chat-history"}>
+        <div className="chat-history-head">
+          <strong>Чаты</strong>
+          <button className="text-btn" onClick={() => void createChat()}>
+            Новый
+          </button>
         </div>
-      </div>
-      <div className="chat-log" ref={logRef}>
-        {!hasKey ? (
-          <p className="muted">Чтобы чат отвечал, укажите ключ API в настройках. Лента работает и без ключа.</p>
-        ) : null}
-        {messages.map((message) => (
-          <p key={message.id} className={message.role}>
-            {message.content}
-          </p>
-        ))}
-      </div>
-      <div className="chat-input">
-        <Textarea
-          value={text}
-          onChange={(event) => setText(event.target.value)}
-          placeholder="Например: дай 10 статей про устройство ИИ — 5 научно-популярных, 3 для научного сообщества и 2 совсем простых"
-        />
-        <Button className="round-btn" onClick={() => void send()} disabled={busy}>
-          {busy ? "Думаю…" : "Отправить"}
-        </Button>
+        <div className="chat-history-list">
+          {threads.map((thread) => (
+            <div key={thread.id} className={thread.id === threadId ? "chat-history-item active" : "chat-history-item"}>
+              <button
+                className="chat-history-open"
+                onClick={() => {
+                  setThreadId(thread.id);
+                  setHistoryOpen(false);
+                }}
+              >
+                {thread.parentId ? `Подчат: ${thread.title}` : thread.title}
+              </button>
+              <button className="chat-history-delete" onClick={() => void removeChat(thread.id)} aria-label="Удалить чат">
+                Удалить
+              </button>
+            </div>
+          ))}
+        </div>
+      </aside>
+      <div className="chat-main">
+        <div className="chat-toolbar">
+          <button className="text-btn chat-history-toggle" onClick={() => setHistoryOpen((open) => !open)}>
+            Чаты
+          </button>
+          <div>
+            <strong>{current?.title || "Новый чат"}</strong>
+            <p className="muted">
+              {model || "модель из настроек"}
+              {usage
+                ? ` · ответ ${formatTokens(usage.last.total)} · чат ${formatTokens(usage.chat.total)} · остаток контекста ${formatTokens(usage.remainingContext)}`
+                : ""}
+              {usage?.balance ? ` · на счёте ${usage.balance}` : ""}
+            </p>
+          </div>
+          <button className="icon-btn" onClick={onSettings} aria-label="Настройки">
+            <Settings size={18} />
+          </button>
+        </div>
+        <div className="chat-modes">
+          {(
+            [
+              ["chat", "Обычный"],
+              ["deep", "Глубокий поиск"],
+              ["science", "Научный"],
+              ["plan", "План"],
+            ] as [AgentMode, string][]
+          ).map(([id, label]) => (
+            <button key={id} className={mode === id ? "chip active" : "chip"} onClick={() => setMode(id)}>
+              {label}
+            </button>
+          ))}
+          {(
+            [
+              ["brief", "Кратко"],
+              ["normal", "Обычно"],
+              ["deep", "Подробно"],
+            ] as [Complexity, string][]
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              className={complexity === id ? "chip active" : "chip"}
+              onClick={() => setComplexity(id)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="chat-log" ref={logRef}>
+          {!hasKey ? (
+            <p className="chat-empty">Чтобы чат отвечал, укажите ключ API в настройках. Лента работает и без ключа.</p>
+          ) : null}
+          {!messages.length && hasKey ? (
+            <p className="chat-empty">Спросите про новость, сравнение изданий или подборку статей.</p>
+          ) : null}
+          {messages.map((message) => (
+            <article key={message.id} className={message.role === "user" ? "chat-bubble user" : "chat-bubble assistant"}>
+              <span>{message.role === "user" ? "Вы" : "Сводка"}</span>
+              <p>{message.content}</p>
+            </article>
+          ))}
+          {busy ? (
+            <article className="chat-bubble assistant">
+              <span>Сводка</span>
+              <p>Думаю…</p>
+            </article>
+          ) : null}
+        </div>
+        <div className="chat-composer">
+          <Textarea
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.shiftKey) {
+                event.preventDefault();
+                void send();
+              }
+            }}
+            placeholder="Напишите сообщение"
+          />
+          <Button className="round-btn" onClick={() => void send()} disabled={busy || !text.trim()}>
+            Отправить
+          </Button>
+        </div>
       </div>
     </section>
   );

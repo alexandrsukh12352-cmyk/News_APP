@@ -1,15 +1,26 @@
 import { fetchArticleBody } from "./article";
-import { completeChat, MissingKeyError, PROJECT_SYSTEM, translateToRussian } from "./ai";
+import {
+  completeChat,
+  completeChatResult,
+  contextLimitFor,
+  MissingKeyError,
+  PROJECT_SYSTEM,
+  readProviderBalance,
+  translateToRussian,
+} from "./ai";
 import { bodyFitsTitle, collapseBySource, differenceNotes } from "./cluster";
 import {
   addMessage,
   createThread,
   deleteSource,
+  deleteThread,
   getArticle,
   listArticles,
   listMessages,
   listSources,
   listThreads,
+  threadUsage,
+  touchThread,
   markViewed,
   publicSettings,
   saveSource,
@@ -48,6 +59,7 @@ export async function handleApi(request: Request): Promise<Response> {
   if (path === "/api/settings" && request.method === "POST") return settingsPost(request);
   if (path === "/api/chat" && request.method === "GET") return chatGet(url);
   if (path === "/api/chat" && request.method === "POST") return chatPost(request);
+  if (path === "/api/chat" && request.method === "DELETE") return chatDelete(url);
   if (path === "/api/hide" && request.method === "POST") return hidePost(request);
 
   const preview = path.match(/^\/api\/story\/([^/]+)\/preview$/);
@@ -64,12 +76,15 @@ export async function handleApi(request: Request): Promise<Response> {
 async function feed(url: URL) {
   try {
     const articles = await listArticles();
-    const interestIds = new Set(
-      (await listSources()).filter((source) => source.shelf === "interest").map((source) => source.id),
-    );
+    const sources = await listSources();
+    const interestIds = new Set(sources.filter((source) => source.shelf === "interest").map((source) => source.id));
+    const platformIds = new Set(sources.filter((source) => source.shelf === "platform").map((source) => source.id));
+    const lane = url.searchParams.get("lane") === "platforms" ? "platforms" : "main";
     const needsRefresh =
       articles.length === 0 ||
-      (url.searchParams.get("shelf") === "interests" &&
+      (lane === "platforms" && !articles.some((article) => platformIds.has(article.sourceId))) ||
+      (lane !== "platforms" &&
+        url.searchParams.get("shelf") === "interests" &&
         !articles.some((article) => interestIds.has(article.sourceId)));
     const filters: FeedFilters = {
       recency: (url.searchParams.get("recency") as Recency) || "today",
@@ -84,6 +99,7 @@ async function feed(url: URL) {
       attentionOnly: url.searchParams.get("attention") === "1",
       mode: (url.searchParams.get("mode") as FeedFilters["mode"]) || null,
       shelf: (url.searchParams.get("shelf") as FeedShelf) === "interests" ? "interests" : "news",
+      lane,
       interests: split<InterestId>(url.searchParams.get("interests")),
       interestSubs: split<InterestSub>(url.searchParams.get("subs")),
       query: url.searchParams.get("q") || undefined,
@@ -120,7 +136,12 @@ async function refresh(url: URL) {
     return limitResponse("Ленту можно обновить чуть позже.");
   }
   try {
-    const scope = url.searchParams.get("shelf") === "interests" ? "interests" : "all";
+    const scope =
+      url.searchParams.get("shelf") === "platforms"
+        ? "platforms"
+        : url.searchParams.get("shelf") === "interests"
+          ? "interests"
+          : "all";
     const result = await refreshFeeds(scope);
     return Response.json(result);
   } catch (error) {
@@ -253,16 +274,63 @@ async function settingsPost(request: Request) {
   }
 }
 
+async function chatPayload(threadId: string) {
+  const settings = await publicSettings();
+  const messages = await listMessages(threadId);
+  const lastAssistant = [...messages].reverse().find((item) => item.role === "assistant");
+  const last = {
+    prompt: lastAssistant?.promptTokens || 0,
+    completion: lastAssistant?.completionTokens || 0,
+    total: (lastAssistant?.promptTokens || 0) + (lastAssistant?.completionTokens || 0),
+  };
+  const chat = await threadUsage(threadId);
+  const contextLimit = contextLimitFor(settings.model);
+  return {
+    threads: await listThreads(),
+    messages,
+    usage: {
+      last,
+      chat,
+      contextLimit,
+      remainingContext: Math.max(0, contextLimit - last.prompt),
+      balance: await readProviderBalance(),
+    },
+  };
+}
+
 async function chatGet(url: URL) {
   try {
     const threadId = url.searchParams.get("thread") || "main";
-    return Response.json({
-      threads: await listThreads(),
-      messages: await listMessages(threadId),
-    });
+    return Response.json(await chatPayload(threadId));
   } catch (error) {
     const message = error instanceof Error ? error.message : "Чат не загрузился";
     return Response.json({ error: message, threads: [], messages: [] }, { status: 500 });
+  }
+}
+
+async function chatDelete(url: URL) {
+  try {
+    const threadId = url.searchParams.get("thread") || "";
+    if (!threadId) return Response.json({ error: "Чат не выбран" }, { status: 400 });
+    await deleteThread(threadId);
+    let threads = await listThreads();
+    if (!threads.length) {
+      const now = new Date().toISOString();
+      await createThread({
+        id: "main",
+        parentId: null,
+        title: "Новый чат",
+        mode: "chat",
+        createdAt: now,
+        updatedAt: now,
+      });
+      threads = await listThreads();
+    }
+    const nextId = threads[0]?.id || "main";
+    return Response.json(await chatPayload(nextId));
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Чат не удалился";
+    return Response.json({ error: message }, { status: 500 });
   }
 }
 
@@ -271,12 +339,26 @@ async function chatPost(request: Request) {
     return limitResponse("Слишком много запросов к чату. Подождите немного.");
   }
   const body = (await request.json()) as {
+    action?: string;
     threadId?: string;
     message?: string;
     mode?: AgentMode;
     complexity?: Complexity;
     model?: string;
   };
+  if (body.action === "create") {
+    const now = new Date().toISOString();
+    const thread = {
+      id: `chat-${hashId(`${now}-${Math.random()}`)}`,
+      parentId: null,
+      title: "Новый чат",
+      mode: body.mode || "chat",
+      createdAt: now,
+      updatedAt: now,
+    };
+    await createThread(thread);
+    return Response.json(await chatPayload(thread.id));
+  }
   const threadId = body.threadId || "main";
   const message = (body.message || "").trim();
   if (!message) {
@@ -290,14 +372,18 @@ async function chatPost(request: Request) {
     content: message,
     createdAt: now,
   });
+  const existing = await listMessages(threadId);
+  if (existing.filter((item) => item.role === "user").length === 1) {
+    await touchThread(threadId, message);
+  }
 
   try {
     const mode = body.mode || "chat";
     const context = await buildContext(mode, message);
-    const history = (await listMessages(threadId))
+    const history = existing
       .slice(-8)
       .map((item) => ({ role: item.role, content: item.content }));
-    const answer = await completeChat({
+    const result = await completeChatResult({
       system: `${PROJECT_SYSTEM}\nРежим: ${modeLabel(mode)}. Сложность: ${body.complexity || "normal"}.`,
       messages: [
         {
@@ -310,10 +396,10 @@ async function chatPost(request: Request) {
       model: body.model,
     });
 
-    let finalAnswer = answer;
+    let finalAnswer = result.text;
     if (mode === "plan") {
-      const child = await createPlanThread(message, answer);
-      finalAnswer = `${answer}\n\nСоздан подчат: ${child.title}`;
+      const child = await createPlanThread(message, result.text);
+      finalAnswer = `${result.text}\n\nСоздан подчат: ${child.title}`;
     }
 
     await addMessage(threadId, {
@@ -321,11 +407,10 @@ async function chatPost(request: Request) {
       role: "assistant",
       content: finalAnswer,
       createdAt: new Date().toISOString(),
+      promptTokens: result.usage.prompt,
+      completionTokens: result.usage.completion,
     });
-    return Response.json({
-      threads: await listThreads(),
-      messages: await listMessages(threadId),
-    });
+    return Response.json(await chatPayload(threadId));
   } catch (error) {
     const text =
       error instanceof MissingKeyError
@@ -340,8 +425,7 @@ async function chatPost(request: Request) {
       createdAt: new Date().toISOString(),
     });
     return Response.json({
-      threads: await listThreads(),
-      messages: await listMessages(threadId),
+      ...(await chatPayload(threadId)),
       error: text,
     });
   }

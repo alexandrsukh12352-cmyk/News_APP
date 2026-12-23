@@ -42,6 +42,7 @@ export type ProviderId =
   | "custom";
 
 export type FeedShelf = "news" | "interests";
+export type FeedLane = "main" | "platforms";
 
 export type InterestId =
   | "music"
@@ -50,7 +51,8 @@ export type InterestId =
   | "thought"
   | "person"
   | "study"
-  | "past";
+  | "past"
+  | "philosophy";
 
 export type InterestSub =
   | "underground"
@@ -83,7 +85,7 @@ export interface SourceDef {
   homepage: string;
   language: "ru" | "en" | "mixed";
   kind: "news" | "economy" | "science" | "agency";
-  shelf?: "news" | "interest";
+  shelf?: "news" | "interest" | "platform";
   interests?: InterestId[];
   enabled: boolean;
   builtin: boolean;
@@ -151,6 +153,7 @@ export interface FeedFilters {
   attentionOnly: boolean;
   mode?: "ukraine" | "laws" | null;
   shelf?: FeedShelf;
+  lane?: FeedLane;
   interests?: InterestId[];
   interestSubs?: InterestSub[];
   query?: string;
@@ -171,11 +174,19 @@ export interface PublicSettings {
   sources: SourceDef[];
 }
 
+export interface TokenUsage {
+  prompt: number;
+  completion: number;
+  total: number;
+}
+
 export interface ChatMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
   createdAt: string;
+  promptTokens?: number;
+  completionTokens?: number;
 }
 
 export interface ChatThread {
@@ -184,4 +195,13 @@ export interface ChatThread {
   title: string;
   mode: AgentMode;
   createdAt: string;
+  updatedAt?: string;
+}
+
+export interface ChatUsageView {
+  last: TokenUsage;
+  chat: TokenUsage;
+  contextLimit: number;
+  remainingContext: number;
+  balance?: string;
 }

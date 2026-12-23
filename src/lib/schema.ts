@@ -24,7 +24,8 @@ CREATE TABLE IF NOT EXISTS threads (
   parent_id TEXT,
   title TEXT NOT NULL,
   mode TEXT NOT NULL,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  updated_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS messages (
@@ -32,8 +33,14 @@ CREATE TABLE IF NOT EXISTS messages (
   thread_id TEXT NOT NULL,
   role TEXT NOT NULL,
   content TEXT NOT NULL,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  prompt_tokens INTEGER,
+  completion_tokens INTEGER
 );
+
+ALTER TABLE threads ADD COLUMN IF NOT EXISTS updated_at TEXT;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS prompt_tokens INTEGER;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS completion_tokens INTEGER;
 
 CREATE INDEX IF NOT EXISTS idx_articles_published ON articles(published_at);
 CREATE INDEX IF NOT EXISTS idx_articles_cluster ON articles(cluster_id);

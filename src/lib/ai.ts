@@ -1,6 +1,6 @@
 import { publicSettings, secretKey } from "./db";
 import { assertPublicUrl, outboundFetch } from "./net";
-import type { Complexity, ProviderId } from "./types";
+import type { Complexity, ProviderId, TokenUsage } from "./types";
 
 export class MissingKeyError extends Error {
   constructor() {
@@ -68,12 +68,62 @@ function providerError(provider: ProviderId, status: number, message: string): s
   return message || "Модель не ответила";
 }
 
+function estimateTokens(text: string): number {
+  return Math.max(1, Math.ceil(text.length / 4));
+}
+
+function usageOf(prompt: number, completion: number): TokenUsage {
+  return { prompt, completion, total: prompt + completion };
+}
+
+export function contextLimitFor(model: string): number {
+  const name = model.toLowerCase();
+  if (name.includes("deepseek")) return 128_000;
+  if (name.includes("claude")) return 200_000;
+  if (name.includes("gemini")) return 1_000_000;
+  if (name.includes("gpt-4.1") || name.includes("gpt-5")) return 1_000_000;
+  if (name.includes("grok")) return 131_072;
+  return 128_000;
+}
+
+export async function readProviderBalance(): Promise<string> {
+  const settings = await publicSettings();
+  const key = cleanKey(await secretKey());
+  if (!key) return "";
+  const provider = inferProvider(key, settings.provider);
+  if (provider !== "deepseek") return "";
+  try {
+    const target = await assertPublicUrl("https://api.deepseek.com/user/balance");
+    const response = await outboundFetch(target.toString(), {
+      headers: { authorization: `Bearer ${key}` },
+    });
+    if (!response.ok) return "";
+    const data = (await response.json()) as {
+      balance_infos?: { currency?: string; total_balance?: string }[];
+    };
+    const info = data.balance_infos?.[0];
+    if (!info?.total_balance) return "";
+    return `${info.total_balance} ${info.currency || ""}`.trim();
+  } catch {
+    return "";
+  }
+}
+
 export async function completeChat(options: {
   system: string;
   messages: { role: "user" | "assistant"; content: string }[];
   complexity?: Complexity;
   model?: string;
 }): Promise<string> {
+  return (await completeChatResult(options)).text;
+}
+
+export async function completeChatResult(options: {
+  system: string;
+  messages: { role: "user" | "assistant"; content: string }[];
+  complexity?: Complexity;
+  model?: string;
+}): Promise<{ text: string; usage: TokenUsage; model: string }> {
   const settings = await publicSettings();
   const key = cleanKey(await secretKey());
   if (!key) throw new MissingKeyError();
@@ -83,6 +133,7 @@ export async function completeChat(options: {
     options.complexity === "brief" ? 0.2 : options.complexity === "deep" ? 0.4 : 0.3;
   const maxTokens =
     options.complexity === "brief" ? 500 : options.complexity === "deep" ? 2200 : 1200;
+  const promptGuess = estimateTokens(`${options.system}\n${options.messages.map((item) => item.content).join("\n")}`);
 
   if (provider === "anthropic") {
     const target = await assertPublicUrl(`${endpoint("anthropic")}/messages`);
@@ -104,12 +155,18 @@ export async function completeChat(options: {
     });
     const data = (await response.json()) as {
       content?: { text?: string }[];
+      usage?: { input_tokens?: number; output_tokens?: number };
       error?: { message?: string };
     };
     if (!response.ok) {
       throw new Error(providerError("anthropic", response.status, data.error?.message || ""));
     }
-    return data.content?.map((part) => part.text || "").join("\n").trim() || "";
+    const text = data.content?.map((part) => part.text || "").join("\n").trim() || "";
+    return {
+      text,
+      model,
+      usage: usageOf(data.usage?.input_tokens || promptGuess, data.usage?.output_tokens || estimateTokens(text)),
+    };
   }
 
   const target = await assertPublicUrl(`${endpoint(provider)}/chat/completions`);
@@ -130,12 +187,18 @@ export async function completeChat(options: {
   });
   const data = (await response.json()) as {
     choices?: { message?: { content?: string } }[];
+    usage?: { prompt_tokens?: number; completion_tokens?: number };
     error?: { message?: string };
   };
   if (!response.ok) {
     throw new Error(providerError(provider, response.status, data.error?.message || ""));
   }
-  return data.choices?.[0]?.message?.content?.trim() || "";
+  const text = data.choices?.[0]?.message?.content?.trim() || "";
+  return {
+    text,
+    model,
+    usage: usageOf(data.usage?.prompt_tokens || promptGuess, data.usage?.completion_tokens || estimateTokens(text)),
+  };
 }
 
 export async function translateToRussian(text: string): Promise<string> {

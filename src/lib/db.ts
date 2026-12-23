@@ -9,6 +9,7 @@ import type {
   ProviderId,
   PublicSettings,
   SourceDef,
+  TokenUsage,
 } from "./types";
 
 let ready: Promise<void> | null = null;
@@ -70,8 +71,8 @@ async function seed() {
   const threads = await sql<{ n: string }>("select count(*)::text as n from threads");
   if (Number(threads[0]?.n || 0) === 0) {
     await sql(
-      "insert into threads (id, parent_id, title, mode, created_at) values ($1, $2, $3, $4, $5)",
-      ["main", null, "Основной чат", "chat", new Date().toISOString()],
+      "insert into threads (id, parent_id, title, mode, created_at, updated_at) values ($1, $2, $3, $4, $5, $6)",
+      ["main", null, "Основной чат", "chat", new Date().toISOString(), new Date().toISOString()],
     );
   }
   await dataKey();
@@ -258,22 +259,42 @@ function envValue(name: string): string {
 export async function listThreads(): Promise<ChatThread[]> {
   await ensureReady();
   return sql<ChatThread>(
-    "select id, parent_id as \"parentId\", title, mode, created_at as \"createdAt\" from threads order by created_at asc",
+    `select id, parent_id as "parentId", title, mode, created_at as "createdAt",
+            coalesce(updated_at, created_at) as "updatedAt"
+     from threads order by coalesce(updated_at, created_at) desc`,
   );
 }
 
 export async function createThread(thread: ChatThread) {
   await ensureReady();
   await sql(
-    "insert into threads (id, parent_id, title, mode, created_at) values ($1, $2, $3, $4, $5)",
-    [thread.id, thread.parentId, thread.title, thread.mode, thread.createdAt],
+    "insert into threads (id, parent_id, title, mode, created_at, updated_at) values ($1, $2, $3, $4, $5, $6)",
+    [thread.id, thread.parentId, thread.title, thread.mode, thread.createdAt, thread.updatedAt || thread.createdAt],
   );
+}
+
+export async function touchThread(id: string, title?: string) {
+  await ensureReady();
+  const now = new Date().toISOString();
+  if (title) {
+    await sql("update threads set updated_at = $2, title = $3 where id = $1", [id, now, title.slice(0, 72)]);
+    return;
+  }
+  await sql("update threads set updated_at = $2 where id = $1", [id, now]);
+}
+
+export async function deleteThread(id: string) {
+  await ensureReady();
+  await sql("delete from messages where thread_id = $1", [id]);
+  await sql("delete from threads where id = $1", [id]);
 }
 
 export async function listMessages(threadId: string): Promise<ChatMessage[]> {
   await ensureReady();
   return sql<ChatMessage>(
-    "select id, role, content, created_at as \"createdAt\" from messages where thread_id = $1 order by created_at asc",
+    `select id, role, content, created_at as "createdAt",
+            prompt_tokens as "promptTokens", completion_tokens as "completionTokens"
+     from messages where thread_id = $1 order by created_at asc`,
     [threadId],
   );
 }
@@ -281,7 +302,33 @@ export async function listMessages(threadId: string): Promise<ChatMessage[]> {
 export async function addMessage(threadId: string, message: ChatMessage) {
   await ensureReady();
   await sql(
-    "insert into messages (id, thread_id, role, content, created_at) values ($1, $2, $3, $4, $5)",
-    [message.id, threadId, message.role, message.content, message.createdAt],
+    `insert into messages (id, thread_id, role, content, created_at, prompt_tokens, completion_tokens)
+     values ($1, $2, $3, $4, $5, $6, $7)`,
+    [
+      message.id,
+      threadId,
+      message.role,
+      message.content,
+      message.createdAt,
+      message.promptTokens ?? null,
+      message.completionTokens ?? null,
+    ],
+  );
+  await touchThread(threadId);
+}
+
+export async function threadUsage(threadId: string): Promise<TokenUsage> {
+  const messages = await listMessages(threadId);
+  return messages.reduce(
+    (sum, message) => {
+      const prompt = message.promptTokens || 0;
+      const completion = message.completionTokens || 0;
+      return {
+        prompt: sum.prompt + prompt,
+        completion: sum.completion + completion,
+        total: sum.total + prompt + completion,
+      };
+    },
+    { prompt: 0, completion: 0, total: 0 },
   );
 }
