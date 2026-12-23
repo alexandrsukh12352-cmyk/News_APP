@@ -3,6 +3,7 @@ import { classify } from "./classify";
 import { clusterArticles } from "./cluster";
 import { classifyInterests } from "./interests";
 import { platformJunk } from "./platform";
+import { looksLikeOpinion } from "./saved";
 import {
   listArticles,
   listSources,
@@ -249,24 +250,29 @@ export async function buildCards(filters: FeedFilters): Promise<ClusterCard[]> {
   const sourceMap = new Map((await listSources()).map((source) => [source.id, source]));
   const shelf = filters.shelf === "interests" ? "interests" : "news";
   const lane = filters.lane === "platforms" ? "platforms" : "main";
+  const savedView = filters.view === "bookmarks" || filters.view === "digest";
   const articles = (await listArticles()).filter((article) => {
-    if (!inRecency(article.publishedAt, filters)) return false;
+    if (filters.view !== "bookmarks" && !inRecency(article.publishedAt, filters)) return false;
     if (filters.sources.length && !filters.sources.includes(article.sourceId)) return false;
     const source = sourceMap.get(article.sourceId);
     const title = article.titleRu || article.title;
     const text = `${title} ${article.summaryRu || article.summary}`;
     const interestMarks = classifyInterests(title, source?.interests || []);
     const shelfName = sourceShelf(source);
-    if (lane === "platforms") {
-      if (shelfName !== "platform") return false;
-      if (platformJunk(article.title, article.summary)) return false;
-      if (shelf === "news" && source?.id === "dzen-culture") return false;
-      if (shelf === "interests" && source?.id === "dzen-politics") return false;
-    } else if (shelfName === "platform") {
-      return false;
+    if (filters.view === "bookmarks") {
+      if (!filters.savedIds?.includes(article.clusterId) && !filters.savedIds?.includes(article.id)) return false;
+    } else {
+      if (lane === "platforms") {
+        if (shelfName !== "platform") return false;
+        if (platformJunk(article.title, article.summary)) return false;
+        if (shelf === "news" && source?.id === "dzen-culture") return false;
+        if (shelf === "interests" && source?.id === "dzen-politics") return false;
+      } else if (shelfName === "platform") {
+        return false;
+      }
+      if (lane === "main" && shelf === "news" && shelfName === "interest") return false;
     }
-    if (lane === "main" && shelf === "news" && shelfName === "interest") return false;
-    if (shelf === "interests") {
+    if (!savedView && shelf === "interests") {
       if (lane === "main" && !interestMarks.interests.length) return false;
       if (
         filters.interests?.length &&
@@ -281,21 +287,22 @@ export async function buildCards(filters: FeedFilters): Promise<ClusterCard[]> {
         return false;
       }
     }
-    if (shelf === "news" && filters.topics.length && !article.topics.some((topic) => filters.topics.includes(topic))) {
+    if (!savedView && shelf === "news" && filters.topics.length && !article.topics.some((topic) => filters.topics.includes(topic))) {
       return false;
     }
     const marks = classify(text);
-    if (shelf === "news" && filters.tags.length && !marks.tags.some((tag) => filters.tags.includes(tag))) {
+    if (!savedView && shelf === "news" && filters.tags.length && !marks.tags.some((tag) => filters.tags.includes(tag))) {
       return false;
     }
     if (
+      !savedView &&
       shelf === "news" &&
       filters.countries.length &&
       !article.countries.some((country) => filters.countries.includes(country))
     ) {
       return false;
     }
-    if (shelf === "news" && filters.mode && !marks.modes.includes(filters.mode)) return false;
+    if (!savedView && shelf === "news" && filters.mode && !marks.modes.includes(filters.mode)) return false;
     if (filters.query) {
       const hay = `${article.title} ${article.titleRu || ""} ${article.summary}`.toLowerCase();
       if (!hay.includes(filters.query.toLowerCase())) return false;
@@ -367,7 +374,15 @@ export async function buildCards(filters: FeedFilters): Promise<ClusterCard[]> {
       multiSource,
       hasOrigin: members.some((item) => Boolean(item.originHint)),
       language: lead.language,
+      opinion: members.some((item) => looksLikeOpinion(`${item.titleRu || item.title} ${item.summaryRu || item.summary}`)),
     });
+  }
+
+  if (filters.view === "digest") {
+    const picked = cards.filter((card) => card.attention || card.multiSource);
+    const next = (picked.length ? picked : [...cards]).slice(0, 16);
+    cards.length = 0;
+    cards.push(...next);
   }
 
   cards.sort((a, b) => {

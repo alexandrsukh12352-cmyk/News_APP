@@ -19,6 +19,12 @@ import {
   listMessages,
   listSources,
   listThreads,
+  listBookmarks,
+  listWatches,
+  saveBookmark,
+  saveWatch,
+  deleteBookmark,
+  deleteWatch,
   threadUsage,
   touchThread,
   markViewed,
@@ -31,6 +37,7 @@ import {
 import { limitResponse, takeLimit } from "./limit";
 import { assertPublicUrl } from "./net";
 import { buildCards, refreshFeeds, translatePending } from "./pipeline";
+import { updatesForWatch, watchTokens } from "./saved";
 import { searchNews, searchScience } from "./research";
 import { hideCard, restoreCard } from "./taste";
 import { hashId } from "./text";
@@ -40,6 +47,8 @@ import type {
   Country,
   FeedFilters,
   FeedShelf,
+  FeedView,
+  WatchKind,
   InterestId,
   InterestSub,
   Recency,
@@ -61,6 +70,8 @@ export async function handleApi(request: Request): Promise<Response> {
   if (path === "/api/chat" && request.method === "POST") return chatPost(request);
   if (path === "/api/chat" && request.method === "DELETE") return chatDelete(url);
   if (path === "/api/hide" && request.method === "POST") return hidePost(request);
+  if (path === "/api/saved" && request.method === "GET") return savedGet();
+  if (path === "/api/saved" && request.method === "POST") return savedPost(request);
 
   const preview = path.match(/^\/api\/story\/([^/]+)\/preview$/);
   if (preview && request.method === "POST") return storyPreview(decodeURIComponent(preview[1]));
@@ -80,14 +91,19 @@ async function feed(url: URL) {
     const interestIds = new Set(sources.filter((source) => source.shelf === "interest").map((source) => source.id));
     const platformIds = new Set(sources.filter((source) => source.shelf === "platform").map((source) => source.id));
     const lane = url.searchParams.get("lane") === "platforms" ? "platforms" : "main";
+    const viewParam = url.searchParams.get("view");
+    const view: FeedView =
+      viewParam === "bookmarks" || viewParam === "digest" || viewParam === "watch" ? viewParam : "feed";
+    const bookmarks = view === "bookmarks" ? await listBookmarks() : [];
     const needsRefresh =
-      articles.length === 0 ||
-      (lane === "platforms" && !articles.some((article) => platformIds.has(article.sourceId))) ||
-      (lane !== "platforms" &&
-        url.searchParams.get("shelf") === "interests" &&
-        !articles.some((article) => interestIds.has(article.sourceId)));
+      view === "feed" &&
+      (articles.length === 0 ||
+        (lane === "platforms" && !articles.some((article) => platformIds.has(article.sourceId))) ||
+        (lane !== "platforms" &&
+          url.searchParams.get("shelf") === "interests" &&
+          !articles.some((article) => interestIds.has(article.sourceId))));
     const filters: FeedFilters = {
-      recency: (url.searchParams.get("recency") as Recency) || "today",
+      recency: view === "digest" ? "today" : ((url.searchParams.get("recency") as Recency) || "today"),
       customFrom: url.searchParams.get("from") || undefined,
       customTo: url.searchParams.get("to") || undefined,
       topics: split<Topic>(url.searchParams.get("topics")),
@@ -100,6 +116,8 @@ async function feed(url: URL) {
       mode: (url.searchParams.get("mode") as FeedFilters["mode"]) || null,
       shelf: (url.searchParams.get("shelf") as FeedShelf) === "interests" ? "interests" : "news",
       lane,
+      view,
+      savedIds: bookmarks.map((item) => item.cardId),
       interests: split<InterestId>(url.searchParams.get("interests")),
       interestSubs: split<InterestSub>(url.searchParams.get("subs")),
       query: url.searchParams.get("q") || undefined,
@@ -143,7 +161,11 @@ async function refresh(url: URL) {
           ? "interests"
           : "all";
     const result = await refreshFeeds(scope);
-    return Response.json(result);
+    const fresh = (await listArticles())
+      .filter((article) => article.attention && Date.now() - new Date(article.publishedAt).getTime() <= 3 * 60 * 60 * 1000)
+      .slice(0, 3)
+      .map((article) => article.titleRu || article.title);
+    return Response.json({ ...result, urgent: fresh });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Обновить ленту не удалось";
     return Response.json({ error: message }, { status: 500 });
@@ -428,6 +450,56 @@ async function chatPost(request: Request) {
       ...(await chatPayload(threadId)),
       error: text,
     });
+  }
+}
+
+async function savedGet() {
+  try {
+    const articles = await listArticles();
+    const watches = await listWatches();
+    return Response.json({
+      bookmarks: await listBookmarks(),
+      watches: watches.map((watch) => ({ ...watch, updates: updatesForWatch(articles, watch) })),
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Сохранённое не загрузилось";
+    return Response.json({ error: message, bookmarks: [], watches: [] }, { status: 500 });
+  }
+}
+
+async function savedPost(request: Request) {
+  try {
+    const body = (await request.json()) as {
+      bookmark?: { cardId?: string; title?: string };
+      unbookmark?: string;
+      watch?: { kind?: WatchKind; cardId?: string; title?: string };
+      unwatch?: string;
+    };
+    if (body.bookmark?.cardId && body.bookmark.title) {
+      await saveBookmark({
+        id: body.bookmark.cardId,
+        cardId: body.bookmark.cardId,
+        title: body.bookmark.title.slice(0, 180),
+        createdAt: new Date().toISOString(),
+      });
+    }
+    if (body.unbookmark) await deleteBookmark(body.unbookmark);
+    if (body.watch?.title && (body.watch.kind === "story" || body.watch.kind === "topic")) {
+      const title = body.watch.title.slice(0, 180);
+      await saveWatch({
+        id: hashId(`${body.watch.kind}|${body.watch.cardId || ""}|${title}`),
+        kind: body.watch.kind,
+        title,
+        cardId: body.watch.cardId || null,
+        tokens: watchTokens(title, body.watch.kind),
+        createdAt: new Date().toISOString(),
+      });
+    }
+    if (body.unwatch) await deleteWatch(body.unwatch);
+    return savedGet();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Сохранить не удалось";
+    return Response.json({ error: message }, { status: 500 });
   }
 }
 

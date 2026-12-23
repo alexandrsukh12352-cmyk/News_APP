@@ -434,29 +434,83 @@ body:has(.desktop-titlebar) nextjs-portal {
   color: #5c4634;
 }
 
-.card-hide {
+.card-tools {
   position: absolute;
   top: 8px;
   left: 8px;
   z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: calc(100% - 48px);
+  opacity: 0;
+}
+
+.card-hide {
   border: 0;
   border-radius: 999px;
   padding: 3px 8px;
   background: rgba(255, 252, 248, 0.78);
   color: #5c4634;
   font-size: 11px;
-  opacity: 0;
 }
 
-.news-card:hover .card-hide,
-.news-card:focus-within .card-hide {
+.news-card:hover .card-tools,
+.news-card:focus-within .card-tools {
   opacity: 1;
 }
 
 @media (hover: none) {
-  .card-hide {
+  .card-tools {
     opacity: 1;
   }
+}
+
+.watch-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 4px 2px 18px;
+}
+
+.watch-card {
+  padding: 14px;
+  border-radius: 20px;
+  background: rgba(255, 252, 248, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.75);
+}
+
+.watch-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.watch-timeline {
+  margin: 10px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.watch-update {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  color: inherit;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.watch-update span,
+.watch-update em {
+  color: #7a6a5c;
+  font-size: 12px;
+  font-style: normal;
 }
 
 .card-tags {

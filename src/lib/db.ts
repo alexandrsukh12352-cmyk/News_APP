@@ -4,12 +4,15 @@ import { sql } from "@/lib/sql";
 import type {
   AiButtonAction,
   ArticleRecord,
+  BookmarkRecord,
   ChatMessage,
   ChatThread,
   ProviderId,
   PublicSettings,
   SourceDef,
   TokenUsage,
+  WatchKind,
+  WatchRecord,
 } from "./types";
 
 let ready: Promise<void> | null = null;
@@ -315,6 +318,59 @@ export async function addMessage(threadId: string, message: ChatMessage) {
     ],
   );
   await touchThread(threadId);
+}
+
+export async function listBookmarks(): Promise<BookmarkRecord[]> {
+  await ensureReady();
+  return sql<BookmarkRecord>(
+    `select id, card_id as "cardId", title, created_at as "createdAt"
+     from bookmarks order by created_at desc`,
+  );
+}
+
+export async function saveBookmark(bookmark: BookmarkRecord) {
+  await ensureReady();
+  await sql(
+    `insert into bookmarks (id, card_id, title, created_at) values ($1, $2, $3, $4)
+     on conflict (id) do update set title = excluded.title`,
+    [bookmark.id, bookmark.cardId, bookmark.title, bookmark.createdAt],
+  );
+}
+
+export async function deleteBookmark(cardId: string) {
+  await ensureReady();
+  await sql("delete from bookmarks where card_id = $1 or id = $1", [cardId]);
+}
+
+export async function listWatches(): Promise<WatchRecord[]> {
+  await ensureReady();
+  const rows = await sql<{
+    id: string;
+    kind: WatchKind;
+    title: string;
+    cardId: string | null;
+    tokens: string;
+    createdAt: string;
+  }>(
+    `select id, kind, title, card_id as "cardId", tokens, created_at as "createdAt"
+     from watches order by created_at desc`,
+  );
+  return rows.map((row) => ({ ...row, tokens: JSON.parse(row.tokens) as string[] }));
+}
+
+export async function saveWatch(watch: WatchRecord) {
+  await ensureReady();
+  await sql(
+    `insert into watches (id, kind, title, card_id, tokens, created_at)
+     values ($1, $2, $3, $4, $5, $6)
+     on conflict (id) do update set title = excluded.title, tokens = excluded.tokens`,
+    [watch.id, watch.kind, watch.title, watch.cardId, JSON.stringify(watch.tokens), watch.createdAt],
+  );
+}
+
+export async function deleteWatch(id: string) {
+  await ensureReady();
+  await sql("delete from watches where id = $1", [id]);
 }
 
 export async function threadUsage(threadId: string): Promise<TokenUsage> {

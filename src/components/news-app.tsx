@@ -23,13 +23,17 @@ import type {
   AiButtonAction,
   ChatMessage,
   ChatThread,
+  BookmarkRecord,
   ChatUsageView,
   ClusterCard,
   Complexity,
   Country,
   FeedFilters,
+  FeedView,
   InterestSub,
   PublicSettings,
+  WatchKind,
+  WatchView,
   Recency,
   ScienceTag,
   SourceDef,
@@ -75,6 +79,7 @@ const EMPTY_FILTERS: FeedFilters = {
   mode: null,
   shelf: "news",
   lane: "main",
+  view: "feed",
   interests: [],
   interestSubs: [],
   sort: "fresh",
@@ -232,6 +237,9 @@ export function NewsApp() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [tab, setTab] = useState<"feed" | "chat">("feed");
   const [settings, setSettings] = useState<PublicSettings | null>(null);
+  const [bookmarks, setBookmarks] = useState<BookmarkRecord[]>([]);
+  const [watches, setWatches] = useState<WatchView[]>([]);
+  const [watchCard, setWatchCard] = useState<ClusterCard | null>(null);
   const [preview, setPreview] = useState<{
     title: string;
     description: string;
@@ -267,6 +275,7 @@ export function NewsApp() {
     if (filters.mode) params.set("mode", filters.mode);
     if (filters.shelf === "interests") params.set("shelf", "interests");
     if (filters.lane === "platforms") params.set("lane", "platforms");
+    if (filters.view && filters.view !== "feed") params.set("view", filters.view);
     if (filters.interests?.length) params.set("interests", filters.interests.join(","));
     if (filters.interestSubs?.length) params.set("subs", filters.interestSubs.join(","));
     if (filters.sort) params.set("sort", filters.sort);
@@ -317,6 +326,15 @@ export function NewsApp() {
       .then((response) => readJson<PublicSettings>(response))
       .then((data) => {
         if (!cancelled) setSettings(data);
+      })
+      .catch(() => undefined);
+    void fetch("/api/saved")
+      .then((response) => readJson<{ bookmarks?: BookmarkRecord[]; watches?: WatchView[] }>(response))
+      .then((data) => {
+        if (!cancelled) {
+          setBookmarks(data.bookmarks || []);
+          setWatches(data.watches || []);
+        }
       })
       .catch(() => undefined);
     return () => {
@@ -436,16 +454,26 @@ export function NewsApp() {
       const data = await readJson<{
         added?: number;
         sources?: { ok: boolean }[];
+        urgent?: string[];
         error?: string;
       }>(response);
       if (response.status === 429) throw new Error(data.error || "Ленту можно обновить чуть позже.");
       if (!response.ok) throw new Error(data.error || "Обновить ленту не удалось.");
       const failed = (data.sources || []).filter((item) => !item.ok).length;
+      const urgent = data.urgent?.[0];
       setStatus(
-        failed
-          ? `Добавлено ${data.added}. Не ответили источников: ${failed}.`
-          : `Лента обновлена, новых материалов: ${data.added}.`,
+        urgent
+          ? `Срочная новость: ${urgent}`
+          : failed
+            ? `Добавлено ${data.added}. Не ответили источников: ${failed}.`
+            : `Лента обновлена, новых материалов: ${data.added}.`,
       );
+      const savedResponse = await fetch("/api/saved");
+      if (savedResponse.ok) {
+        const saved = await readJson<{ bookmarks?: BookmarkRecord[]; watches?: WatchView[] }>(savedResponse);
+        setBookmarks(saved.bookmarks || []);
+        setWatches(saved.watches || []);
+      }
       await loadFeed();
     } catch (err) {
       setStatus(err instanceof Error ? err.message : "Обновить ленту не удалось.");
@@ -500,20 +528,80 @@ export function NewsApp() {
   async function openStory(card: ClusterCard) {
     setStoryLoading(true);
     setStory(null);
+    const cacheKey = `svodka-story-${card.id}`;
     try {
       const response = await fetch(`/api/story/${card.id}`);
       const data = (await response.json()) as StoryPayload & { error?: string };
       if (!response.ok || !data.articles) {
-        setStatus(data.error || "Новость не открылась.");
-        return;
+        throw new Error(data.error || "Новость не открылась.");
       }
       setStory(data);
+      window.localStorage.setItem(cacheKey, JSON.stringify(data));
       setCards((current) =>
         current.map((item) => (item.id === card.id ? { ...item, viewed: true } : item)),
       );
+    } catch (error) {
+      const cached = window.localStorage.getItem(cacheKey);
+      if (cached) {
+        setStory(JSON.parse(cached) as StoryPayload);
+        setStatus("Сеть недоступна. Показан сохранённый текст этой новости.");
+      } else {
+        setStatus(error instanceof Error ? error.message : "Новость не открылась.");
+      }
     } finally {
       setStoryLoading(false);
     }
+  }
+
+  async function reloadSaved() {
+    const response = await fetch("/api/saved");
+    const data = await readJson<{ bookmarks?: BookmarkRecord[]; watches?: WatchView[]; error?: string }>(response);
+    if (!response.ok) throw new Error(data.error || "Сохранённое не загрузилось");
+    setBookmarks(data.bookmarks || []);
+    setWatches(data.watches || []);
+  }
+
+  async function toggleBookmark(card: ClusterCard) {
+    const saved = bookmarks.some((item) => item.cardId === card.id);
+    const response = await fetch("/api/saved", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(saved ? { unbookmark: card.id } : { bookmark: { cardId: card.id, title: card.title } }),
+    });
+    if (!response.ok) {
+      setStatus("Закладку сохранить не удалось.");
+      return;
+    }
+    await reloadSaved();
+    setStatus(saved ? "Закладка снята." : "Новость сохранена в закладки.");
+  }
+
+  async function startWatch(card: ClusterCard, kind: WatchKind) {
+    const response = await fetch("/api/saved", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ watch: { kind, cardId: card.id, title: card.title } }),
+    });
+    if (!response.ok) {
+      setStatus("Слежение включить не удалось.");
+      return;
+    }
+    setWatchCard(null);
+    await reloadSaved();
+    setStatus(kind === "story" ? "Слежу за этим сюжетом." : "Слежу за новостями по этой теме.");
+  }
+
+  async function stopWatch(id: string) {
+    const response = await fetch("/api/saved", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ unwatch: id }),
+    });
+    if (!response.ok) {
+      setStatus("Слежение снять не удалось.");
+      return;
+    }
+    await reloadSaved();
   }
 
   function onPointerDown(card: ClusterCard) {
@@ -601,10 +689,11 @@ export function NewsApp() {
       <div className={tab === "feed" ? "feed-pane" : "feed-pane is-hidden"}>
       <div className="quick-row mode-row">
         <button
-          className={filters.shelf !== "interests" ? "chip active" : "chip"}
+          className={(!filters.view || filters.view === "feed") && filters.shelf !== "interests" ? "chip active" : "chip"}
           onClick={() =>
             setFilters((current) => ({
               ...current,
+              view: "feed",
               shelf: "news",
               lane: "main",
               interests: [],
@@ -616,10 +705,11 @@ export function NewsApp() {
           Новости
         </button>
         <button
-          className={filters.shelf === "interests" ? "chip active" : "chip"}
+          className={(!filters.view || filters.view === "feed") && filters.shelf === "interests" ? "chip active" : "chip"}
           onClick={() =>
             setFilters((current) => ({
               ...current,
+              view: "feed",
               shelf: "interests",
               lane: "main",
               mode: null,
@@ -631,8 +721,24 @@ export function NewsApp() {
         >
           Интересы
         </button>
+        {(
+          [
+            ["bookmarks", "Закладки"],
+            ["watch", "Слежение"],
+            ["digest", "Сводка дня"],
+          ] as [FeedView, string][]
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            className={filters.view === id ? "chip active" : "chip"}
+            onClick={() => setFilters((current) => ({ ...current, view: id, lane: "main" }))}
+          >
+            {label}
+          </button>
+        ))}
         {status ? <span className="status-line">{status}</span> : null}
       </div>
+      {(!filters.view || filters.view === "feed") ? (
       <div className="quick-row">
         {filters.shelf === "interests" ? (
           <>
@@ -699,7 +805,8 @@ export function NewsApp() {
           Площадки
         </button>
       </div>
-      {filters.shelf === "interests" && filters.interests?.length === 1 ? (
+      ) : null}
+      {(!filters.view || filters.view === "feed") && filters.shelf === "interests" && filters.interests?.length === 1 ? (
         <div className="quick-row sub-row">
           {INTERESTS.find((item) => item.id === filters.interests?.[0])?.subs.map((sub) => (
             <button
@@ -747,17 +854,82 @@ export function NewsApp() {
         >
           {loading || loadedQuery !== query ? <p className="empty">Собираю свежие материалы…</p> : null}
           {error && loadedQuery === query ? <p className="empty error">{error}</p> : null}
-          {loadedQuery === query && !loading && !error && cards.length === 0 ? (
+          {filters.view === "watch" ? (
+            <div className="watch-list">
+              {watches.length === 0 ? (
+                <p className="empty">Пока ничего не отслеживается. На карточке нажмите «Следить».</p>
+              ) : null}
+              {watches.map((watch) => (
+                <section key={watch.id} className="watch-card">
+                  <div className="watch-head">
+                    <div>
+                      <strong>{watch.title}</strong>
+                      <p className="muted">{watch.kind === "story" ? "Сюжет" : "Тема"} · обновлений: {watch.updates.length}</p>
+                    </div>
+                    <button className="text-btn" onClick={() => void stopWatch(watch.id)}>
+                      Снять
+                    </button>
+                  </div>
+                  {watch.updates.length === 0 ? (
+                    <p className="muted">Новых материалов по этому следу пока нет.</p>
+                  ) : (
+                    <ol className="watch-timeline">
+                      {watch.updates.map((update) => (
+                        <li key={`${watch.id}-${update.id}-${update.publishedAt}`}>
+                          <button
+                            className="watch-update"
+                            onClick={() =>
+                              void openStory({
+                                id: update.id,
+                                title: update.title,
+                                titleOriginal: update.title,
+                                summary: update.summary,
+                                imageUrl: null,
+                                publishedAt: update.publishedAt,
+                                sources: [{ id: update.sourceName, name: update.sourceName }],
+                                articleIds: [],
+                                topics: [],
+                                tags: [],
+                                interests: [],
+                                countries: [],
+                                modes: [],
+                                attention: false,
+                                viewed: false,
+                                translated: false,
+                                multiSource: false,
+                                hasOrigin: false,
+                                language: "ru",
+                                opinion: false,
+                              })
+                            }
+                          >
+                            <span>{formatTime(update.publishedAt)} · {update.sourceName}</span>
+                            <strong>{update.title}</strong>
+                            {update.summary ? <em>{update.summary}</em> : null}
+                          </button>
+                        </li>
+                      ))}
+                    </ol>
+                  )}
+                </section>
+              ))}
+            </div>
+          ) : null}
+          {filters.view !== "watch" && loadedQuery === query && !loading && !error && cards.length === 0 ? (
             <p className="empty">
-              {filters.lane === "platforms"
-                ? "На площадках пока пусто. Обновите ленту или смените период. Мусорные заголовки сюда не попадают."
-                : filters.shelf === "interests"
-                  ? "По этим интересам пока пусто. Обновите ленту или смените период."
-                  : "По этим фильтрам новостей нет. Смените период или обновите ленту."}
+              {filters.view === "bookmarks"
+                ? "Закладок пока нет. На карточке нажмите «В закладки»."
+                : filters.view === "digest"
+                  ? "За сегодня пока нет заметных материалов для сводки дня."
+                  : filters.lane === "platforms"
+                    ? "На площадках пока пусто. Обновите ленту или смените период. Мусорные заголовки сюда не попадают."
+                    : filters.shelf === "interests"
+                      ? "По этим интересам пока пусто. Обновите ленту или смените период."
+                      : "По этим фильтрам новостей нет. Смените период или обновите ленту."}
             </p>
           ) : null}
           <div className="card-grid">
-            {(loadedQuery === query ? cards : []).map((card) => (
+            {filters.view !== "watch" ? (loadedQuery === query ? cards : []).map((card) => (
               <article
                 key={card.id}
                 className="news-card"
@@ -779,18 +951,44 @@ export function NewsApp() {
                     <Eye size={14} />
                   </span>
                 ) : null}
-                <button
-                  className="card-hide"
-                  onPointerDown={(event) => event.stopPropagation()}
-                  onPointerUp={(event) => event.stopPropagation()}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    void hideCard(card);
-                  }}
-                >
-                  Скрыть
-                </button>
+                <div className="card-tools">
+                  <button
+                    className="card-hide"
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onPointerUp={(event) => event.stopPropagation()}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      void hideCard(card);
+                    }}
+                  >
+                    Скрыть
+                  </button>
+                  <button
+                    className="card-hide"
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onPointerUp={(event) => event.stopPropagation()}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      void toggleBookmark(card);
+                    }}
+                  >
+                    {bookmarks.some((item) => item.cardId === card.id) ? "В закладках" : "В закладки"}
+                  </button>
+                  <button
+                    className="card-hide"
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onPointerUp={(event) => event.stopPropagation()}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setWatchCard(card);
+                    }}
+                  >
+                    Следить
+                  </button>
+                </div>
                 <div className="card-statuses">
+                  {card.opinion ? <span>Мнение</span> : null}
+                  {bookmarks.some((item) => item.cardId === card.id) ? <span>Закладка</span> : null}
                   {card.sources.some((source) => source.id === "panorama") ? <span>Сатира</span> : null}
                   {card.attention ? (
                     <span className="hot">
@@ -818,9 +1016,9 @@ export function NewsApp() {
                   </p>
                 </div>
               </article>
-            ))}
+            )) : null}
           </div>
-          {hasMore && loadedQuery === query ? <p className="empty">Листайте ниже, чтобы открыть следующие материалы.</p> : null}
+          {filters.view !== "watch" && hasMore && loadedQuery === query ? <p className="empty">Листайте ниже, чтобы открыть следующие материалы.</p> : null}
         </div>
         <FeedScrollbar feedRef={feedRef} revision={cards.length} active={tab === "feed"} />
       </div>
@@ -1049,6 +1247,25 @@ export function NewsApp() {
         </div>
       ) : null}
 
+      {watchCard ? (
+        <div className="overlay center">
+          <button className="overlay-dim" aria-label="Закрыть слежение" onClick={() => setWatchCard(null)} />
+          <div className="preview-card">
+            <h2>Следить</h2>
+            <p>{watchCard.title}</p>
+            <p className="muted">Сюжет — чтобы увидеть, чем закончится именно эта новость. Тема — чтобы собирать новые материалы вокруг неё.</p>
+            <div className="filter-actions">
+              <Button className="round-btn" onClick={() => void startWatch(watchCard, "story")}>
+                Этот сюжет
+              </Button>
+              <Button variant="outline" className="round-btn" onClick={() => void startWatch(watchCard, "topic")}>
+                Эта тема
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       {preview ? (
         <div className="overlay center">
           <button className="overlay-dim" aria-label="Закрыть" onClick={() => setPreview(null)} />
@@ -1080,6 +1297,21 @@ export function NewsApp() {
             {story ? (
               <>
                 <h2>{story.articles[0]?.titleRu || story.articles[0]?.title}</h2>
+                {watches
+                  .filter((watch) => watch.title === (story.articles[0]?.titleRu || story.articles[0]?.title))
+                  .map((watch) => (
+                    <section key={watch.id}>
+                      <h3>Как развивался сюжет</h3>
+                      <ol className="watch-timeline">
+                        {watch.updates.map((update) => (
+                          <li key={`${watch.id}-${update.publishedAt}-${update.title}`}>
+                            <span className="muted">{formatTime(update.publishedAt)} · {update.sourceName}</span>
+                            <p>{update.title}</p>
+                          </li>
+                        ))}
+                      </ol>
+                    </section>
+                  ))}
                 {story.needsKey ? (
                   <p className="muted">
                     Текст не на русском. Чтобы перевести название, описание и статью, укажите ключ API в настройках.

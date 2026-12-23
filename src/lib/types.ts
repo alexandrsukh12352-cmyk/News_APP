@@ -43,6 +43,8 @@ export type ProviderId =
 
 export type FeedShelf = "news" | "interests";
 export type FeedLane = "main" | "platforms";
+export type FeedView = "feed" | "bookmarks" | "watch" | "digest";
+export type WatchKind = "story" | "topic";
 
 export type InterestId =
   | "music"
@@ -138,6 +140,37 @@ export interface ClusterCard {
   multiSource: boolean;
   hasOrigin: boolean;
   language: string;
+  opinion: boolean;
+  bookmarked?: boolean;
+  watched?: boolean;
+}
+
+export interface BookmarkRecord {
+  id: string;
+  cardId: string;
+  title: string;
+  createdAt: string;
+}
+
+export interface WatchRecord {
+  id: string;
+  kind: WatchKind;
+  title: string;
+  cardId: string | null;
+  tokens: string[];
+  createdAt: string;
+}
+
+export interface WatchUpdate {
+  id: string;
+  title: string;
+  sourceName: string;
+  publishedAt: string;
+  summary: string;
+}
+
+export interface WatchView extends WatchRecord {
+  updates: WatchUpdate[];
 }
 
 export interface FeedFilters {
@@ -154,6 +187,8 @@ export interface FeedFilters {
   mode?: "ukraine" | "laws" | null;
   shelf?: FeedShelf;
   lane?: FeedLane;
+  view?: FeedView;
+  savedIds?: string[];
   interests?: InterestId[];
   interestSubs?: InterestSub[];
   query?: string;
