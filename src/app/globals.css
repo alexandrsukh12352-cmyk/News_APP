@@ -353,11 +353,23 @@ body:has(.desktop-titlebar) nextjs-portal {
 .card-photo {
   position: absolute;
   inset: 0;
-  background:
-    linear-gradient(180deg, rgba(255, 248, 240, 0.15), rgba(70, 52, 38, 0.28)),
-    linear-gradient(135deg, #e7d3bf, #cbb39c);
-  background-size: cover;
-  background-position: center;
+  background: linear-gradient(135deg, #e7d3bf, #cbb39c);
+}
+
+.card-photo img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.card-photo::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(255, 248, 240, 0.15), rgba(70, 52, 38, 0.28));
+  pointer-events: none;
 }
 
 .card-photo.is-blank {

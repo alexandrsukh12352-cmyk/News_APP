@@ -89,14 +89,22 @@ async function feed(url: URL) {
       query: url.searchParams.get("q") || undefined,
       sort: url.searchParams.get("sort") === "important" ? "important" : "fresh",
     };
-    const cards = await buildCards(filters);
+    const matched = await buildCards(filters);
+    const offset = Math.max(0, Number(url.searchParams.get("offset") || "0") || 0);
+    const limit = Math.min(40, Math.max(1, Number(url.searchParams.get("limit") || "24") || 24));
+    const cards = matched.slice(offset, offset + limit).map((card) => ({
+      ...card,
+      summary: card.summary.slice(0, 420),
+    }));
     const settings = await publicSettings();
-    const pendingTranslation = (await listArticles()).filter(
+    const pendingTranslation = articles.filter(
       (article) => article.language !== "ru" && (!article.titleRu || (article.summary && !article.summaryRu)),
     ).length;
     return Response.json({
       cards,
-      total: (await listArticles()).length,
+      total: articles.length,
+      totalCards: matched.length,
+      hasMore: offset + cards.length < matched.length,
       hasKey: settings.hasKey,
       pendingTranslation,
       needsRefresh,

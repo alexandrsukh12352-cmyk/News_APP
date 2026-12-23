@@ -221,6 +221,7 @@ export function NewsApp() {
   const [filters, setFilters] = useState<FeedFilters>(EMPTY_FILTERS);
   const [draft, setDraft] = useState<FeedFilters>(EMPTY_FILTERS);
   const [cards, setCards] = useState<ClusterCard[]>([]);
+  const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [filterOpen, setFilterOpen] = useState(false);
@@ -239,7 +240,12 @@ export function NewsApp() {
   const held = useRef(false);
   const collecting = useRef(false);
   const queryRef = useRef("");
+  const cardsRef = useRef<ClusterCard[]>([]);
+  const hasMoreRef = useRef(false);
+  const loadingMore = useRef(false);
   const [loadedQuery, setLoadedQuery] = useState<string | null>(null);
+  cardsRef.current = cards;
+  hasMoreRef.current = hasMore;
 
   const query = useMemo(() => {
     const params = new URLSearchParams();
@@ -264,16 +270,19 @@ export function NewsApp() {
 
   async function loadFeed() {
     try {
-      const response = await fetch(`/api/feed?${queryRef.current}`);
+      const limit = Math.max(24, cardsRef.current.length);
+      const response = await fetch(`/api/feed?${queryRef.current}&limit=${limit}`);
       const data = await readJson<{
         cards: ClusterCard[];
         error?: string;
         hasKey?: boolean;
         pendingTranslation?: number;
         needsRefresh?: boolean;
+        hasMore?: boolean;
       }>(response);
       if (!response.ok) throw new Error(data.error || "Лента не загрузилась");
       setCards(data.cards);
+      setHasMore(Boolean(data.hasMore));
       setLoadedQuery(queryRef.current);
       setError("");
       if (data.needsRefresh && !collecting.current) {
@@ -311,7 +320,7 @@ export function NewsApp() {
 
   useEffect(() => {
     let cancelled = false;
-    fetch(`/api/feed?${query}`)
+    fetch(`/api/feed?${query}&limit=24`)
       .then(async (response) => {
         const data = await readJson<{
           cards: ClusterCard[];
@@ -319,10 +328,12 @@ export function NewsApp() {
           hasKey?: boolean;
           pendingTranslation?: number;
           needsRefresh?: boolean;
+          hasMore?: boolean;
         }>(response);
         if (!response.ok) throw new Error(data.error || "Лента не загрузилась");
         if (!cancelled) {
           setCards(data.cards);
+          setHasMore(Boolean(data.hasMore));
           setLoadedQuery(query);
           setError("");
           if (data.needsRefresh && !collecting.current) {
@@ -354,6 +365,14 @@ export function NewsApp() {
     // Feed reload follows the query. Refresh is started from this effect when the shelf is empty.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query]);
+
+  useEffect(() => {
+    const node = feedRef.current;
+    if (!node || loading || !hasMore) return;
+    if (node.scrollHeight <= node.clientHeight + 40) {
+      node.dispatchEvent(new Event("scroll"));
+    }
+  }, [cards.length, hasMore, loading, query]);
 
   useEffect(() => {
     if (!settings?.hasKey) return;
@@ -651,7 +670,32 @@ export function NewsApp() {
       ) : null}
 
       <div className="feed-wrap">
-        <div className="feed" id="news-feed" ref={feedRef}>
+        <div
+          className="feed"
+          id="news-feed"
+          ref={feedRef}
+          onScroll={(event) => {
+            const node = event.currentTarget;
+            if (node.scrollTop + node.clientHeight < node.scrollHeight - 700) return;
+            if (loadingMore.current || !hasMoreRef.current) return;
+            loadingMore.current = true;
+            const offset = cardsRef.current.length;
+            void fetch(`/api/feed?${queryRef.current}&offset=${offset}&limit=24`)
+              .then(async (response) => {
+                const data = await readJson<{ cards: ClusterCard[]; hasMore?: boolean; error?: string }>(response);
+                if (!response.ok) throw new Error(data.error || "Лента не загрузилась");
+                setCards((current) => {
+                  const seen = new Set(current.map((card) => card.id));
+                  return [...current, ...data.cards.filter((card) => !seen.has(card.id))];
+                });
+                setHasMore(Boolean(data.hasMore));
+              })
+              .catch(() => undefined)
+              .finally(() => {
+                loadingMore.current = false;
+              });
+          }}
+        >
           {loading || loadedQuery !== query ? <p className="empty">Собираю свежие материалы…</p> : null}
           {error && loadedQuery === query ? <p className="empty error">{error}</p> : null}
           {loadedQuery === query && !loading && !error && cards.length === 0 ? (
@@ -672,15 +716,10 @@ export function NewsApp() {
                   if (holdTimer.current) window.clearTimeout(holdTimer.current);
                 }}
               >
-                <div
-                  className={safeImageUrl(card.imageUrl) ? "card-photo" : "card-photo is-blank"}
-                  style={
-                    safeImageUrl(card.imageUrl)
-                      ? { backgroundImage: `url("${safeImageUrl(card.imageUrl)}")` }
-                      : undefined
-                  }
-                >
-                  {safeImageUrl(card.imageUrl) ? null : (
+                <div className={safeImageUrl(card.imageUrl) ? "card-photo" : "card-photo is-blank"}>
+                  {safeImageUrl(card.imageUrl) ? (
+                    <img src={safeImageUrl(card.imageUrl) || ""} alt="" loading="lazy" decoding="async" />
+                  ) : (
                     <span className="card-fallback">{card.sources[0]?.name || "Сводка"}</span>
                   )}
                 </div>
@@ -729,6 +768,7 @@ export function NewsApp() {
               </article>
             ))}
           </div>
+          {hasMore && loadedQuery === query ? <p className="empty">Листайте ниже, чтобы открыть следующие материалы.</p> : null}
         </div>
         <FeedScrollbar feedRef={feedRef} revision={cards.length} active={tab === "feed"} />
       </div>
@@ -1108,7 +1148,7 @@ function SettingsPanel({
           onChange={(event) => {
             const next = event.target.value as PublicSettings["provider"];
             setProvider(next);
-            if (next === "deepseek" && model.startsWith("gpt-")) setModel("deepseek-chat");
+            if (next === "deepseek" && (model.startsWith("gpt-") || model === "deepseek-chat")) setModel("deepseek-flash");
           }}
         >
           <option value="openai">OpenAI</option>

@@ -125,9 +125,13 @@ export async function getSetting(key: string): Promise<string> {
   const rows = await sql<{ value: string }>("select value from settings where key = $1", [key]);
   const value = rows[0]?.value ?? "";
   if (key !== "apiKey" || !value) return value;
-  const plain = await openSecret(value, await dataKey());
-  if (!isSealed(value) && plain) await setSetting("apiKey", plain);
-  return plain;
+  try {
+    const plain = await openSecret(value, await dataKey());
+    if (!isSealed(value) && plain) await setSetting("apiKey", plain);
+    return plain;
+  } catch {
+    return "";
+  }
 }
 
 export async function setSetting(key: string, value: string) {
@@ -205,10 +209,17 @@ export async function markViewed(ids: string[]) {
 
 export async function publicSettings(): Promise<PublicSettings> {
   const key = (await getSetting("apiKey")) || envValue("NEWS_AI_API_KEY");
+  const provider = ((await getSetting("provider")) || "openai") as ProviderId;
+  const storedModel = (await getSetting("model")) || "gpt-4.1-mini";
+  const model =
+    provider === "deepseek" &&
+    (storedModel === "deepseek-chat" || storedModel === "deepseek-reasoner" || storedModel.startsWith("gpt-"))
+      ? "deepseek-flash"
+      : storedModel;
   return {
-    provider: ((await getSetting("provider")) || "openai") as ProviderId,
+    provider,
     baseUrl: "",
-    model: (await getSetting("model")) || "gpt-4.1-mini",
+    model,
     hasKey: key.length > 0,
     keyHint: key ? `••••${key.slice(-4)}` : "",
     aiButton: ((await getSetting("aiButton")) || "important") as AiButtonAction,

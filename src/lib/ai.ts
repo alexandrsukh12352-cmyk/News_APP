@@ -30,8 +30,42 @@ function modelFor(provider: ProviderId, model: string): string {
   if (provider === "xai" && model.startsWith("gpt-")) return "grok-3-mini";
   if (provider === "anthropic" && model.startsWith("gpt-")) return "claude-sonnet-4-5";
   if (provider === "google" && model.startsWith("gpt-")) return "gemini-2.5-flash";
-  if (provider === "deepseek" && (model.startsWith("gpt-") || !model.trim())) return "deepseek-chat";
+  if (provider === "deepseek") {
+    const current = model.trim();
+    if (!current || current.startsWith("gpt-") || current === "deepseek-chat" || current === "deepseek-reasoner" || current === "deepseek-v4-flash") {
+      return "deepseek-flash";
+    }
+  }
   return model;
+}
+
+function cleanKey(key: string): string {
+  return key.trim().replace(/^Bearer\s+/i, "").replace(/^["']|["']$/g, "").trim();
+}
+
+function providerName(provider: ProviderId): string {
+  if (provider === "deepseek") return "DeepSeek";
+  if (provider === "openai" || provider === "custom") return "OpenAI";
+  if (provider === "anthropic") return "Anthropic";
+  if (provider === "google") return "Google";
+  if (provider === "xai") return "xAI";
+  if (provider === "openrouter") return "OpenRouter";
+  return "Сервис ИИ";
+}
+
+function providerError(provider: ProviderId, status: number, message: string): string {
+  if (status === 401 || status === 403) {
+    const hint =
+      provider === "openai" || provider === "custom"
+        ? " Если ключ от DeepSeek, выберите DeepSeek в настройках."
+        : "";
+    return `${providerName(provider)} не принял ключ API.${hint}`;
+  }
+  if (status === 402) return `На счёте ${providerName(provider)} не хватает средств.`;
+  if (/model/i.test(message) && (status === 400 || status === 404 || status === 422)) {
+    return `${providerName(provider)} не принял модель. Для DeepSeek укажите deepseek-flash.`;
+  }
+  return message || "Модель не ответила";
 }
 
 export async function completeChat(options: {
@@ -41,7 +75,7 @@ export async function completeChat(options: {
   model?: string;
 }): Promise<string> {
   const settings = await publicSettings();
-  const key = await secretKey();
+  const key = cleanKey(await secretKey());
   if (!key) throw new MissingKeyError();
   const provider = inferProvider(key, settings.provider);
   const model = modelFor(provider, options.model || settings.model);
@@ -73,7 +107,7 @@ export async function completeChat(options: {
       error?: { message?: string };
     };
     if (!response.ok) {
-      throw new Error(data.error?.message || "Модель не ответила");
+      throw new Error(providerError("anthropic", response.status, data.error?.message || ""));
     }
     return data.content?.map((part) => part.text || "").join("\n").trim() || "";
   }
@@ -91,6 +125,7 @@ export async function completeChat(options: {
       temperature,
       max_tokens: maxTokens,
       messages: [{ role: "system", content: options.system }, ...options.messages],
+      ...(provider === "deepseek" ? { thinking: { type: "disabled" } } : {}),
     }),
   });
   const data = (await response.json()) as {
@@ -98,7 +133,7 @@ export async function completeChat(options: {
     error?: { message?: string };
   };
   if (!response.ok) {
-    throw new Error(data.error?.message || "Модель не ответила");
+    throw new Error(providerError(provider, response.status, data.error?.message || ""));
   }
   return data.choices?.[0]?.message?.content?.trim() || "";
 }
