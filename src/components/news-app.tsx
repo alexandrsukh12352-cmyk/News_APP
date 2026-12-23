@@ -119,7 +119,7 @@ function FeedScrollbar({
 }) {
   const trackRef = useRef<HTMLDivElement>(null);
   const dragOffset = useRef(0);
-  const [thumb, setThumb] = useState({ top: 0, height: 48, visible: false });
+  const [thumb, setThumb] = useState({ top: 0, height: 48, visible: false, value: 0 });
 
   const sync = useCallback(() => {
     const feed = feedRef.current;
@@ -128,12 +128,13 @@ function FeedScrollbar({
     const overflow = feed.scrollHeight - feed.clientHeight;
     const trackHeight = track.clientHeight;
     if (overflow <= 1 || trackHeight <= 0) {
-      setThumb({ top: 0, height: trackHeight, visible: false });
+      setThumb({ top: 0, height: trackHeight, visible: false, value: 0 });
       return;
     }
     const height = Math.max(36, Math.round((feed.clientHeight / feed.scrollHeight) * trackHeight));
-    const top = Math.round((feed.scrollTop / overflow) * (trackHeight - height));
-    setThumb({ top, height, visible: true });
+    const travel = Math.max(1, trackHeight - height);
+    const top = Math.round((feed.scrollTop / overflow) * travel);
+    setThumb({ top, height, visible: true, value: Math.round((top / travel) * 100) });
   }, [feedRef]);
 
   useEffect(() => {
@@ -172,11 +173,7 @@ function FeedScrollbar({
       aria-orientation="vertical"
       aria-valuemin={0}
       aria-valuemax={100}
-      aria-valuenow={
-        thumb.visible && trackRef.current
-          ? Math.round((thumb.top / Math.max(1, trackRef.current.clientHeight - thumb.height)) * 100)
-          : 0
-      }
+      aria-valuenow={thumb.visible ? thumb.value : 0}
       onPointerDown={(event) => {
         const track = trackRef.current;
         if (!track || !thumb.visible) return;
@@ -316,6 +313,10 @@ export function NewsApp() {
           pending?: number;
           error?: string;
         }>(response);
+        if (response.status === 429) {
+          await new Promise((resolve) => window.setTimeout(resolve, 2500));
+          continue;
+        }
         if (!response.ok || data.error) {
           if (!stop) setStatus(data.error || "Перевод новостей не получился.");
           break;
@@ -363,8 +364,8 @@ export function NewsApp() {
           : `Лента обновлена, новых материалов: ${data.added}.`,
       );
       await loadFeed();
-    } catch {
-      setStatus("Обновить ленту не удалось.");
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : "Обновить ленту не удалось.");
     }
   }
 
@@ -376,11 +377,24 @@ export function NewsApp() {
     });
     const response = await fetch(`/api/story/${card.id}/preview`, { method: "POST" });
     const data = (await response.json()) as {
-      title: string;
-      description: string;
-      retelling: string;
+      title?: string;
+      description?: string;
+      retelling?: string;
+      error?: string;
     };
-    setPreview(data);
+    if (!response.ok) {
+      setPreview({
+        title: card.title,
+        description: card.summary || "Краткого описания в ленте нет.",
+        retelling: data.error || "Пересказ сейчас не получился.",
+      });
+      return;
+    }
+    setPreview({
+      title: data.title || card.title,
+      description: data.description || card.summary || "Краткого описания в ленте нет.",
+      retelling: data.retelling || "",
+    });
   }
 
   async function openStory(card: ClusterCard) {
@@ -388,7 +402,11 @@ export function NewsApp() {
     setStory(null);
     try {
       const response = await fetch(`/api/story/${card.id}`);
-      const data = (await response.json()) as StoryPayload;
+      const data = (await response.json()) as StoryPayload & { error?: string };
+      if (!response.ok || !data.articles) {
+        setStatus(data.error || "Новость не открылась.");
+        return;
+      }
       setStory(data);
       setCards((current) =>
         current.map((item) => (item.id === card.id ? { ...item, viewed: true } : item)),
@@ -966,10 +984,26 @@ function ChatDock({ hasKey, model }: { hasKey: boolean; model: string }) {
         model: modelName,
       }),
     });
-    const data = await readJson<{ threads: ChatThread[]; messages: ChatMessage[] }>(response);
-    setThreads(data.threads || []);
-    setMessages(data.messages || []);
-    setText("");
+    const data = await readJson<{
+      threads?: ChatThread[];
+      messages?: ChatMessage[];
+      error?: string;
+    }>(response);
+    if (data.threads) setThreads(data.threads);
+    if (data.messages) setMessages(data.messages);
+    if (!response.ok && data.error) {
+      setMessages((current) => [
+        ...current,
+        {
+          id: `limit-${Date.now()}`,
+          role: "assistant",
+          content: data.error || "Слишком много запросов к чату. Подождите немного.",
+          createdAt: new Date().toISOString(),
+        },
+      ]);
+    } else {
+      setText("");
+    }
     setBusy(false);
   }
 

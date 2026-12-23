@@ -1,5 +1,5 @@
 import { publicSettings, secretKey } from "./db";
-import { outboundFetch } from "./net";
+import { assertPublicUrl, outboundFetch } from "./net";
 import type { Complexity, ProviderId } from "./types";
 
 export class MissingKeyError extends Error {
@@ -9,7 +9,11 @@ export class MissingKeyError extends Error {
 }
 
 function endpoint(provider: ProviderId, baseUrl: string): string {
-  if (baseUrl) return baseUrl.replace(/\/$/, "");
+  if (baseUrl) {
+    const checked = new URL(baseUrl);
+    if (checked.protocol !== "https:") throw new Error("Адрес API должен начинаться с https");
+    return baseUrl.replace(/\/$/, "");
+  }
   if (provider === "openai") return "https://api.openai.com/v1";
   if (provider === "xai") return "https://api.x.ai/v1";
   if (provider === "openrouter") return "https://openrouter.ai/api/v1";
@@ -50,8 +54,10 @@ export async function completeChat(options: {
     options.complexity === "brief" ? 500 : options.complexity === "deep" ? 2200 : 1200;
 
   if (provider === "anthropic") {
-    const response = await outboundFetch(`${endpoint("anthropic", settings.baseUrl)}/messages`, {
+    const target = await assertPublicUrl(`${endpoint("anthropic", settings.baseUrl)}/messages`);
+    const response = await outboundFetch(target.toString(), {
       method: "POST",
+      redirect: "error",
       headers: {
         "content-type": "application/json",
         "x-api-key": key,
@@ -75,8 +81,10 @@ export async function completeChat(options: {
     return data.content?.map((part) => part.text || "").join("\n").trim() || "";
   }
 
-  const response = await outboundFetch(`${endpoint(provider, settings.baseUrl)}/chat/completions`, {
+  const target = await assertPublicUrl(`${endpoint(provider, settings.baseUrl)}/chat/completions`);
+  const response = await outboundFetch(target.toString(), {
     method: "POST",
+    redirect: "error",
     headers: {
       "content-type": "application/json",
       authorization: `Bearer ${key}`,

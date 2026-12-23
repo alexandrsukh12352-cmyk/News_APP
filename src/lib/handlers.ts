@@ -17,6 +17,7 @@ import {
   setSetting,
   upsertArticle,
 } from "./db";
+import { limitResponse, takeLimit } from "./limit";
 import { assertPublicUrl } from "./net";
 import { buildCards, refreshFeeds, translatePending } from "./pipeline";
 import { searchNews, searchScience } from "./research";
@@ -91,6 +92,9 @@ async function feed(url: URL) {
 }
 
 async function refresh() {
+  if (!takeLimit("refresh", 2, 60_000)) {
+    return limitResponse("Ленту можно обновить чуть позже.");
+  }
   try {
     const result = await refreshFeeds();
     return Response.json(result);
@@ -101,6 +105,9 @@ async function refresh() {
 }
 
 async function translate() {
+  if (!takeLimit("translate", 8, 60_000)) {
+    return limitResponse("Перевод продолжится через несколько секунд.");
+  }
   try {
     const result = await translatePending(12);
     return Response.json(result);
@@ -136,7 +143,10 @@ async function settingsPost(request: Request) {
 
     if (body.provider) await setSetting("provider", body.provider);
     if (body.baseUrl !== undefined) {
-      if (body.baseUrl) await assertPublicUrl(body.baseUrl);
+      if (body.baseUrl) {
+        const checked = await assertPublicUrl(body.baseUrl);
+        if (checked.protocol !== "https:") throw new Error("Адрес API должен начинаться с https");
+      }
       await setSetting("baseUrl", body.baseUrl);
     }
     if (body.model) await setSetting("model", body.model.slice(0, 80));
@@ -180,7 +190,12 @@ async function settingsPost(request: Request) {
     return Response.json(await publicSettings());
   } catch (error) {
     const message = error instanceof Error ? error.message : "Не удалось сохранить настройки";
-    return Response.json({ error: message }, { status: 500 });
+    const invalid =
+      message.includes("https") ||
+      message.includes("недоступен") ||
+      message.includes("Некорректный") ||
+      message.includes("Разрешены");
+    return Response.json({ error: message }, { status: invalid ? 400 : 500 });
   }
 }
 
@@ -198,6 +213,9 @@ async function chatGet(url: URL) {
 }
 
 async function chatPost(request: Request) {
+  if (!takeLimit("chat", 12, 10 * 60_000)) {
+    return limitResponse("Слишком много запросов к чату. Подождите немного.");
+  }
   const body = (await request.json()) as {
     threadId?: string;
     message?: string;
@@ -276,6 +294,9 @@ async function chatPost(request: Request) {
 }
 
 async function storyPreview(id: string) {
+  if (!takeLimit("story", 40, 10 * 60_000)) {
+    return limitResponse("Слишком много открытых новостей. Подождите немного.");
+  }
   const articles = (await listArticles()).filter(
     (article) => article.clusterId === id || article.id === id,
   );
@@ -323,6 +344,9 @@ async function storyPreview(id: string) {
 }
 
 async function storyGet(id: string) {
+  if (!takeLimit("story", 40, 10 * 60_000)) {
+    return limitResponse("Слишком много открытых новостей. Подождите немного.");
+  }
   const articles = (await listArticles()).filter(
     (article) => article.clusterId === id || article.id === id,
   );

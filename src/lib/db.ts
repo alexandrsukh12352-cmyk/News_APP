@@ -1,4 +1,5 @@
 import { DEFAULT_SOURCES } from "./sources";
+import { freshDataKey, isSealed, openSecret, sealSecret } from "./secret";
 import { sql } from "@/lib/sql";
 import type {
   AiButtonAction,
@@ -54,17 +55,34 @@ async function seed() {
   }
 }
 
+async function dataKey(): Promise<string> {
+  const rows = await sql<{ value: string }>("select value from settings where key = $1", ["dataKey"]);
+  if (rows[0]?.value) return rows[0].value;
+  const created = freshDataKey();
+  await sql("insert into settings (key, value) values ($1, $2) on conflict (key) do nothing", [
+    "dataKey",
+    created,
+  ]);
+  const stored = await sql<{ value: string }>("select value from settings where key = $1", ["dataKey"]);
+  return stored[0]?.value || created;
+}
+
 export async function getSetting(key: string): Promise<string> {
   await ensureReady();
   const rows = await sql<{ value: string }>("select value from settings where key = $1", [key]);
-  return rows[0]?.value ?? "";
+  const value = rows[0]?.value ?? "";
+  if (key !== "apiKey" || !value) return value;
+  const plain = await openSecret(value, await dataKey());
+  if (!isSealed(value) && plain) await setSetting("apiKey", plain);
+  return plain;
 }
 
 export async function setSetting(key: string, value: string) {
   await ensureReady();
+  const stored = key === "apiKey" && value ? await sealSecret(value, await dataKey()) : value;
   await sql(
     "insert into settings (key, value) values ($1, $2) on conflict (key) do update set value = excluded.value",
-    [key, value],
+    [key, stored],
   );
 }
 

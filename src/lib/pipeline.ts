@@ -36,20 +36,18 @@ async function runRefresh(): Promise<RefreshResult> {
   const report: RefreshResult["sources"] = [];
   let added = 0;
 
-  const loaded = await Promise.all(
-    sources.map(async (source) => {
+  const loaded = await mapLimit(sources, 4, async (source) => {
+    try {
       try {
-        try {
-          return { source, items: await loadFeed(source.feedUrl) };
-        } catch (error) {
-          if (!source.fallbackUrl) throw error;
-          return { source, items: await loadFeed(source.fallbackUrl) };
-        }
+        return { source, items: await loadFeed(source.feedUrl) };
       } catch (error) {
-        return { source, error };
+        if (!source.fallbackUrl) throw error;
+        return { source, items: await loadFeed(source.fallbackUrl) };
       }
-    }),
-  );
+    } catch (error) {
+      return { source, error };
+    }
+  });
 
   for (const entry of loaded) {
     const source = entry.source;
@@ -109,6 +107,20 @@ async function runRefresh(): Promise<RefreshResult> {
 
   const translation = await translatePending(24);
   return { added, sources: report, translated: translation.translated, translationError: translation.error };
+}
+
+async function mapLimit<T, R>(items: T[], limit: number, worker: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let next = 0;
+  async function run() {
+    while (next < items.length) {
+      const index = next;
+      next += 1;
+      results[index] = await worker(items[index]);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, () => run()));
+  return results;
 }
 
 function needsTranslation(article: ArticleRecord): boolean {
