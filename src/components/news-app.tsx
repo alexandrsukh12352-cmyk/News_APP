@@ -2,11 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Eye,
   Flame,
   RefreshCw,
   SlidersHorizontal,
   Sparkles,
 } from "lucide-react";
+import { TAG_FILTER_LABELS, TAG_LABELS } from "@/lib/classify";
 import { DesktopChrome } from "@/components/desktop-chrome";
 import { safeImageUrl } from "@/lib/image-url";
 import { Button } from "@/components/ui/button";
@@ -25,6 +27,7 @@ import type {
   FeedFilters,
   PublicSettings,
   Recency,
+  ScienceTag,
   Topic,
 } from "@/lib/types";
 
@@ -53,9 +56,12 @@ const RECENCY: { id: Recency; label: string }[] = [
   { id: "custom", label: "Свой период" },
 ];
 
+const SCIENCE_TAGS = Object.entries(TAG_FILTER_LABELS) as [ScienceTag, string][];
+
 const EMPTY_FILTERS: FeedFilters = {
   recency: "today",
   topics: [],
+  tags: [],
   countries: [],
   sources: [],
   unreadOnly: false,
@@ -78,6 +84,7 @@ interface StoryPayload {
     bodyRu: string | null;
     publishedAt: string;
     language: string;
+    also?: { title: string; url: string }[];
   }[];
   differences: string;
   origin: { sourceName: string; url: string; publishedAt: string; note: string };
@@ -228,6 +235,7 @@ export function NewsApp() {
     if (filters.customFrom) params.set("from", filters.customFrom);
     if (filters.customTo) params.set("to", filters.customTo);
     if (filters.topics.length) params.set("topics", filters.topics.join(","));
+    if (filters.tags.length) params.set("tags", filters.tags.join(","));
     if (filters.countries.length) params.set("countries", filters.countries.join(","));
     if (filters.sources.length) params.set("sources", filters.sources.join(","));
     if (filters.unreadOnly) params.set("unread", "1");
@@ -369,6 +377,20 @@ export function NewsApp() {
     } catch (err) {
       setStatus(err instanceof Error ? err.message : "Обновить ленту не удалось.");
     }
+  }
+
+  async function hideCard(card: ClusterCard) {
+    const response = await fetch("/api/hide", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: card.id, title: card.title, summary: card.summary, tags: card.tags }),
+    });
+    if (!response.ok) {
+      setStatus("Скрыть новость не удалось.");
+      return;
+    }
+    setCards((current) => current.filter((item) => item.id !== card.id));
+    setStatus("Новость скрыта. Похожие можно снова показать в настройках.");
   }
 
   async function openPreview(card: ClusterCard) {
@@ -529,8 +551,23 @@ export function NewsApp() {
                       : undefined
                   }
                 />
+                {card.viewed ? (
+                  <span className="card-viewed" aria-label="Просмотрено">
+                    <Eye size={14} />
+                  </span>
+                ) : null}
+                <button
+                  className="card-hide"
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onPointerUp={(event) => event.stopPropagation()}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    void hideCard(card);
+                  }}
+                >
+                  Скрыть
+                </button>
                 <div className="card-statuses">
-                  {card.viewed ? <span>Просмотрено</span> : null}
                   {card.attention ? (
                     <span className="hot">
                       <Flame size={12} /> Обратите внимание
@@ -543,6 +580,11 @@ export function NewsApp() {
                 </div>
                 <div className="card-title">
                   <h2>{card.title}</h2>
+                  {card.tags?.length ? (
+                    <p className="card-tags">
+                      {card.tags.slice(0, 2).map((tag) => `#${TAG_LABELS[tag]}`).join(" ")}
+                    </p>
+                  ) : null}
                   <p>
                     {card.sources.map((source) => source.name).join(" · ")} · {formatTime(card.publishedAt)}
                   </p>
@@ -573,7 +615,13 @@ export function NewsApp() {
       ) : null}
 
       <nav className="tabbar" aria-label="Разделы">
-        <button className={tab === "feed" ? "tab active" : "tab"} onClick={() => setTab("feed")}>
+        <button
+          className={tab === "feed" ? "tab active" : "tab"}
+          onClick={() => {
+            setTab("feed");
+            void loadFeed();
+          }}
+        >
           Лента
         </button>
         <button className={tab === "chat" ? "tab active" : "tab"} onClick={() => setTab("chat")}>
@@ -633,6 +681,22 @@ export function NewsApp() {
                     }
                   >
                     {item.label}
+                  </button>
+                ))}
+              </div>
+            </section>
+            <section>
+              <h3>Наука</h3>
+              <div className="chip-row">
+                {SCIENCE_TAGS.map(([id, label]) => (
+                  <button
+                    key={id}
+                    className={draft.tags.includes(id) ? "chip active" : "chip"}
+                    onClick={() =>
+                      setDraft((current) => ({ ...current, tags: toggle(current.tags, id) }))
+                    }
+                  >
+                    #{label}
                   </button>
                 ))}
               </div>
@@ -770,6 +834,19 @@ export function NewsApp() {
                     <a href={article.url} target="_blank" rel="noreferrer">
                       Открыть материал
                     </a>
+                    {article.also?.length ? (
+                      <p className="muted">
+                        Ещё у этого издания:{" "}
+                        {article.also.map((item, index) => (
+                          <span key={item.url}>
+                            {index ? " · " : ""}
+                            <a href={item.url} target="_blank" rel="noreferrer">
+                              {item.title}
+                            </a>
+                          </span>
+                        ))}
+                      </p>
+                    ) : null}
                   </section>
                 ))}
                 <section>
@@ -814,6 +891,8 @@ function SettingsPanel({
   const [aiButton, setAiButton] = useState(settings.aiButton);
   const [refreshMinutes, setRefreshMinutes] = useState(settings.refreshMinutes);
   const [attentionEnabled, setAttentionEnabled] = useState(settings.attentionEnabled);
+  const [learnHidden, setLearnHidden] = useState(settings.learnHidden);
+  const [hidden, setHidden] = useState(settings.hidden);
   const [sources, setSources] = useState(settings.sources);
   const [newName, setNewName] = useState("");
   const [newUrl, setNewUrl] = useState("");
@@ -832,6 +911,7 @@ function SettingsPanel({
         aiButton,
         refreshMinutes,
         attentionEnabled,
+        learnHidden,
         sources: sources.map((source) => ({ id: source.id, enabled: source.enabled })),
       }),
     });
@@ -840,6 +920,22 @@ function SettingsPanel({
       setError(data.error || "Не удалось сохранить");
       return;
     }
+    onSaved(data);
+    setHidden(data.hidden || []);
+  }
+
+  async function restoreHidden(id: string) {
+    const response = await fetch("/api/settings", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ restoreId: id }),
+    });
+    const data = await readJson<PublicSettings & { error?: string }>(response);
+    if (!response.ok) {
+      setError(data.error || "Не удалось вернуть новость");
+      return;
+    }
+    setHidden(data.hidden || []);
     onSaved(data);
   }
 
@@ -895,6 +991,23 @@ function SettingsPanel({
           <Switch checked={attentionEnabled} onCheckedChange={(checked) => setAttentionEnabled(Boolean(checked))} />
           Помечать острые новости
         </label>
+        <label className="check-row">
+          <Switch checked={learnHidden} onCheckedChange={(checked) => setLearnHidden(Boolean(checked))} />
+          Скрывать похожие на те, что я убрал
+        </label>
+        {hidden.length ? (
+          <div className="hidden-list">
+            <h3>Скрытые новости</h3>
+            {hidden.map((item) => (
+              <div key={item.id} className="check-row">
+                <span>{item.title}</span>
+                <Button variant="outline" onClick={() => void restoreHidden(item.id)}>
+                  Вернуть
+                </Button>
+              </div>
+            ))}
+          </div>
+        ) : null}
         <h3>Источники</h3>
         <div className="source-list">
           {sources.map((source) => (

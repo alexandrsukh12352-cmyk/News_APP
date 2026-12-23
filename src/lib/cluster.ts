@@ -2,6 +2,31 @@ import type { ArticleRecord } from "./types";
 import { jaccard, tokens } from "./text";
 
 const WINDOW_MS = 36 * 60 * 60 * 1000;
+const SAME_SOURCE_WINDOW_MS = 18 * 60 * 60 * 1000;
+const COMMON = new Set([
+  "путин",
+  "путина",
+  "президент",
+  "вручил",
+  "вручила",
+  "звезда",
+  "звезду",
+  "героя",
+  "героев",
+  "труда",
+  "медаль",
+  "медали",
+  "золотые",
+  "россии",
+  "заявил",
+  "заявила",
+  "сообщил",
+  "сообщила",
+]);
+
+function distinctiveShare(left: string[], right: string[]) {
+  return left.some((token) => token.length >= 5 && !COMMON.has(token) && right.includes(token));
+}
 
 export function clusterArticles(articles: ArticleRecord[]): ArticleRecord[] {
   const parent = articles.map((_, index) => index);
@@ -28,12 +53,18 @@ export function clusterArticles(articles: ArticleRecord[]): ArticleRecord[] {
 
   for (let i = 0; i < prepared.length; i += 1) {
     for (let j = i + 1; j < prepared.length; j += 1) {
-      if (prepared[i].article.sourceId === prepared[j].article.sourceId) continue;
-      if (Math.abs(prepared[i].time - prepared[j].time) > WINDOW_MS) continue;
+      const sameSource = prepared[i].article.sourceId === prepared[j].article.sourceId;
+      const gap = Math.abs(prepared[i].time - prepared[j].time);
+      if (gap > (sameSource ? SAME_SOURCE_WINDOW_MS : WINDOW_MS)) continue;
       const score = jaccard(prepared[i].tokens, prepared[j].tokens);
       const shared = prepared[i].tokens.filter((token) =>
         prepared[j].tokens.includes(token),
       ).length;
+      if (!distinctiveShare(prepared[i].tokens, prepared[j].tokens)) continue;
+      if (sameSource) {
+        if (score >= 0.62 || (shared >= 4 && score >= 0.45)) union(i, j);
+        continue;
+      }
       if (score >= 0.34 || (shared >= 3 && score >= 0.22)) union(i, j);
     }
   }
@@ -60,6 +91,22 @@ export function clusterArticles(articles: ArticleRecord[]): ArticleRecord[] {
   }
 
   return articles;
+}
+
+export function collapseBySource(articles: ArticleRecord[]): ArticleRecord[] {
+  const groups = new Map<string, ArticleRecord[]>();
+  for (const article of articles) {
+    const list = groups.get(article.sourceId) ?? [];
+    list.push(article);
+    groups.set(article.sourceId, list);
+  }
+  return [...groups.values()].map((list) => {
+    return [...list].sort((a, b) => articleWeight(b) - articleWeight(a))[0];
+  });
+}
+
+function articleWeight(article: ArticleRecord) {
+  return (article.bodyRu || article.body || "").length * 4 + (article.summaryRu || article.summary || "").length;
 }
 
 function originHint(

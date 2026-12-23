@@ -1,4 +1,79 @@
-import type { Country, Topic } from "./types";
+import type { Country, ScienceTag, Topic } from "./types";
+
+const LETTER = /[a-zа-яё0-9]/i;
+
+function hasMark(hay: string, word: string, exact: boolean) {
+  let from = 0;
+  while (from <= hay.length) {
+    const index = hay.indexOf(word, from);
+    if (index < 0) return false;
+    const before = index === 0 ? " " : hay[index - 1];
+    const after = hay[index + word.length] || " ";
+    const leftOk = !LETTER.test(before);
+    const rightOk = !exact || !LETTER.test(after);
+    if (leftOk && rightOk) return true;
+    from = index + 1;
+  }
+  return false;
+}
+
+const TAG_RULES: {
+  tag: ScienceTag;
+  strong: string[];
+  weak?: string[];
+  exact?: string[];
+}[] = [
+  {
+    tag: "ai",
+    strong: ["искусственн", "нейросет", "машинн обучен", "chatgpt", "openai", "artificial intelligence", "machine learning"],
+    exact: ["neural"],
+  },
+  {
+    tag: "space",
+    strong: ["космос", "космич", "вселенн", "галактик", "телескоп", "nasa", "астроном", "galaxy", "telescope", "universe", "space telescope", "space station", "outer space", "solar flare", "на солнце"],
+    weak: ["орбит", "planet"],
+    exact: ["марс", "марса", "марсе", "луна", "луны", "луне"],
+  },
+  {
+    tag: "medicine",
+    strong: ["медицин", "вакцин", "клинич", "геном", "medicine", "vaccine", "clinical"],
+    weak: ["пациент", "болезн", "вирус", "patient", "virus", "cancer", "днк", "dna"],
+    exact: ["рак", "рака", "раком"],
+  },
+  {
+    tag: "industry",
+    strong: ["промышлен", "робот", "станок", "manufactur", "robot"],
+    weak: ["завод", "производств", "factory"],
+  },
+  {
+    tag: "physics",
+    strong: ["физик", "квант", "physics", "quantum"],
+    weak: ["частиц", "particle"],
+  },
+  {
+    tag: "biology",
+    strong: ["биолог", "эволюц", "biology", "evolution"],
+    weak: ["клетк"],
+    exact: ["cell", "cells"],
+  },
+  {
+    tag: "theory",
+    strong: ["теори", "гипотез", "происхожден", "большого взрыва", "big bang", "theory", "hypothesis", "origin of"],
+  },
+  {
+    tag: "engineering",
+    strong: ["новый телескоп", "построили телескоп", "собрали телескоп"],
+    weak: ["собрали", "построили", "запустили", "установили", "прибор", "built", "launched", "assembled", "installed"],
+  },
+];
+
+const TAG_ORDER: ScienceTag[] = ["theory", "ai", "space", "medicine", "physics", "biology", "industry", "engineering"];
+
+function ruleHits(hay: string, rule: (typeof TAG_RULES)[number], allowWeak: boolean) {
+  if (rule.strong.some((word) => hasMark(hay, word, false))) return true;
+  if (rule.exact?.some((word) => hasMark(hay, word, true))) return true;
+  return allowWeak && Boolean(rule.weak?.some((word) => hasMark(hay, word, false)));
+}
 
 const TOPIC_RULES: { topic: Topic; words: string[] }[] = [
   {
@@ -46,7 +121,6 @@ const TOPIC_RULES: { topic: Topic; words: string[] }[] = [
       "research",
       "study",
       "scientist",
-      "space",
       "climate",
       "quantum",
     ],
@@ -189,16 +263,17 @@ const ATTENTION = [
 
 export function classify(text: string): {
   topics: Topic[];
+  tags: ScienceTag[];
   countries: Country[];
   modes: string[];
   attention: boolean;
 } {
   const hay = ` ${text.toLowerCase()} `;
   const topics = TOPIC_RULES.filter((rule) =>
-    rule.words.some((word) => hay.includes(word)),
+    rule.words.some((word) => hasMark(hay, word, false)),
   ).map((rule) => rule.topic);
   const countries = COUNTRY_RULES.filter((rule) =>
-    rule.words.some((word) => hay.includes(word)),
+    rule.words.some((word) => hasMark(hay, word, word.trim().length <= 3)),
   ).map((rule) => rule.country);
   const modes: string[] = [];
   if (
@@ -217,10 +292,53 @@ export function classify(text: string): {
   ) {
     modes.push("laws");
   }
+  const research = ["исследов", "учены", "учёны", "ученого", "открыти", "обнаруж", "эксперимент", "scientist", "research", "discovered"].some((word) =>
+    hasMark(hay, word, false),
+  );
+  const discovery = ["открыти", "обнаруж", "разработа", "новый метод", "new method", "discover"].some((word) =>
+    hasMark(hay, word, false),
+  );
+  const directionStrong = TAG_RULES.some(
+    (rule) => rule.tag !== "theory" && rule.tag !== "engineering" && rule.tag !== "space" && ruleHits(hay, rule, false),
+  );
+  const scienceTalk = topics.includes("science") || research || (discovery && directionStrong);
+  const spaceRule = TAG_RULES.find((rule) => rule.tag === "space");
+  const spaceHit = spaceRule ? ruleHits(hay, spaceRule, scienceTalk) : false;
+  const tags = TAG_ORDER.filter((tag) => {
+    const rule = TAG_RULES.find((item) => item.tag === tag);
+    if (!rule) return false;
+    if (tag === "space") return spaceHit;
+    if (tag === "theory" || tag === "engineering") return (scienceTalk || spaceHit) && ruleHits(hay, rule, true);
+    return scienceTalk && ruleHits(hay, rule, true);
+  });
+  const science = scienceTalk || tags.length > 0;
   return {
-    topics: topics.length ? topics : ["society"],
+    topics: topics.length ? topics : science ? ["science"] : ["society"],
+    tags,
     countries: countries.length ? countries : ["world"],
     modes,
     attention: ATTENTION.some((word) => hay.includes(word)),
   };
 }
+
+export const TAG_LABELS: Record<ScienceTag, string> = {
+  ai: "ИИ",
+  space: "космос",
+  medicine: "медицина",
+  industry: "промышленность",
+  physics: "физика",
+  biology: "биология",
+  theory: "теория",
+  engineering: "техника",
+};
+
+export const TAG_FILTER_LABELS: Record<ScienceTag, string> = {
+  ai: "ИИ в науке",
+  space: "космос",
+  medicine: "медицина",
+  industry: "промышленность",
+  physics: "физика",
+  biology: "биология",
+  theory: "теория",
+  engineering: "техника",
+};

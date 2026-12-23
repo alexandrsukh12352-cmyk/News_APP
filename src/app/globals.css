@@ -341,7 +341,7 @@ body:has(.desktop-titlebar) nextjs-portal {
 
 .news-card {
   position: relative;
-  height: 196px;
+  height: 214px;
   border-radius: 20px;
   overflow: hidden;
   border: 1px solid rgba(255, 255, 255, 0.65);
@@ -360,10 +360,62 @@ body:has(.desktop-titlebar) nextjs-portal {
   background-position: center;
 }
 
+.card-viewed {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  background: rgba(255, 252, 248, 0.82);
+  color: #5c4634;
+}
+
+.card-hide {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 3;
+  border: 0;
+  border-radius: 999px;
+  padding: 3px 8px;
+  background: rgba(255, 252, 248, 0.78);
+  color: #5c4634;
+  font-size: 11px;
+  opacity: 0;
+}
+
+.news-card:hover .card-hide,
+.news-card:focus-within .card-hide {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .card-hide {
+    opacity: 1;
+  }
+}
+
+.card-tags {
+  margin: 2px 0 0;
+  color: #6d5b4c;
+  font-size: 11px;
+}
+
+.hidden-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
 .card-statuses {
   position: absolute;
   right: 8px;
-  bottom: 78px;
+  bottom: 96px;
   z-index: 2;
   display: flex;
   flex-wrap: wrap;

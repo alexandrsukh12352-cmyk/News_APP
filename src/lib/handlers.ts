@@ -1,6 +1,6 @@
 import { fetchArticleBody } from "./article";
 import { completeChat, MissingKeyError, PROJECT_SYSTEM, translateToRussian } from "./ai";
-import { differenceNotes } from "./cluster";
+import { collapseBySource, differenceNotes } from "./cluster";
 import {
   addMessage,
   createThread,
@@ -21,6 +21,7 @@ import { limitResponse, takeLimit } from "./limit";
 import { assertPublicUrl } from "./net";
 import { buildCards, refreshFeeds, translatePending } from "./pipeline";
 import { searchNews, searchScience } from "./research";
+import { hideCard, restoreCard } from "./taste";
 import { hashId } from "./text";
 import type {
   AgentMode,
@@ -28,6 +29,7 @@ import type {
   Country,
   FeedFilters,
   Recency,
+  ScienceTag,
   SourceDef,
   Topic,
 } from "./types";
@@ -43,6 +45,7 @@ export async function handleApi(request: Request): Promise<Response> {
   if (path === "/api/settings" && request.method === "POST") return settingsPost(request);
   if (path === "/api/chat" && request.method === "GET") return chatGet(url);
   if (path === "/api/chat" && request.method === "POST") return chatPost(request);
+  if (path === "/api/hide" && request.method === "POST") return hidePost(request);
 
   const preview = path.match(/^\/api\/story\/([^/]+)\/preview$/);
   if (preview && request.method === "POST") return storyPreview(decodeURIComponent(preview[1]));
@@ -65,6 +68,7 @@ async function feed(url: URL) {
       customFrom: url.searchParams.get("from") || undefined,
       customTo: url.searchParams.get("to") || undefined,
       topics: split<Topic>(url.searchParams.get("topics")),
+      tags: split<ScienceTag>(url.searchParams.get("tags")),
       countries: split<Country>(url.searchParams.get("countries")),
       sources: split<string>(url.searchParams.get("sources")),
       unreadOnly: url.searchParams.get("unread") === "1",
@@ -117,6 +121,19 @@ async function translate() {
   }
 }
 
+async function hidePost(request: Request) {
+  try {
+    const body = (await request.json()) as { id?: string; title?: string; summary?: string; tags?: string[] };
+    if (!body.id || body.id.length > 80) return Response.json({ error: "Новость не указана" }, { status: 400 });
+    const tags = Array.isArray(body.tags) ? body.tags.filter((tag) => typeof tag === "string").slice(0, 4) : [];
+    await hideCard(body.id, (body.title || "Скрытая новость").slice(0, 180), (body.summary || "").slice(0, 500), tags);
+    return Response.json({ ok: true });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Не удалось скрыть новость";
+    return Response.json({ error: message }, { status: 500 });
+  }
+}
+
 async function settingsGet() {
   try {
     return Response.json(await publicSettings());
@@ -136,6 +153,9 @@ async function settingsPost(request: Request) {
       aiButton?: string;
       refreshMinutes?: number;
       attentionEnabled?: boolean;
+      learnHidden?: boolean;
+      restoreId?: string;
+      clearLearning?: boolean;
       sources?: { id: string; enabled: boolean }[];
       addSource?: { name: string; feedUrl: string };
       removeSourceId?: string;
@@ -160,6 +180,14 @@ async function settingsPost(request: Request) {
     }
     if (typeof body.attentionEnabled === "boolean") {
       await setSetting("attentionEnabled", body.attentionEnabled ? "1" : "0");
+    }
+    if (typeof body.learnHidden === "boolean") {
+      await setSetting("learnHidden", body.learnHidden ? "1" : "0");
+    }
+    if (body.restoreId) await restoreCard(body.restoreId);
+    if (body.clearLearning) {
+      await setSetting("muteTokens", "{}");
+      await setSetting("muteTags", "{}");
     }
     if (body.sources) {
       const current = await listSources();
@@ -388,9 +416,10 @@ async function storyGet(id: string) {
     }
   }
 
-  const fresh = (
+  const stored = (
     await Promise.all(articles.map((article) => getArticle(article.id)))
   ).filter((article) => article !== null);
+  const fresh = collapseBySource(stored);
   let differences = differenceNotes(fresh);
   if ((await secretKey()) && fresh.length > 1) {
     try {
@@ -414,12 +443,17 @@ async function storyGet(id: string) {
     }
   }
 
-  const earliest = [...fresh].sort(
+  const earliest = [...stored].sort(
     (a, b) => new Date(a.publishedAt).getTime() - new Date(b.publishedAt).getTime(),
   )[0];
 
   return Response.json({
-    articles: fresh,
+    articles: fresh.map((article) => ({
+      ...article,
+      also: stored
+        .filter((item) => item.sourceId === article.sourceId && item.id !== article.id)
+        .map((item) => ({ title: item.titleRu || item.title, url: item.url })),
+    })),
     differences,
     origin: {
       sourceName: earliest.sourceName,

@@ -12,6 +12,7 @@ import { safeImageUrl } from "./image-url";
 import { loadFeed } from "./rss";
 import { detectLanguage, hashId } from "./text";
 import { translateToRussian } from "./ai";
+import { hiddenIds, learnHiddenEnabled, looksMuted, muteTags, muteTokens } from "./taste";
 import type { ArticleRecord, ClusterCard, FeedFilters } from "./types";
 
 let refreshing: Promise<RefreshResult> | null = null;
@@ -77,6 +78,7 @@ async function runRefresh(): Promise<RefreshResult> {
           publishedAt: item.publishedAt,
           language,
           topics: marks.topics,
+          tags: marks.tags,
           countries: marks.countries,
           modes: marks.modes,
           clusterId: previous?.clusterId ?? id,
@@ -202,6 +204,10 @@ export async function buildCards(filters: FeedFilters): Promise<ClusterCard[]> {
     if (filters.topics.length && !article.topics.some((topic) => filters.topics.includes(topic))) {
       return false;
     }
+    const marks = classify(`${article.titleRu || article.title} ${article.summaryRu || article.summary}`);
+    if (filters.tags.length && !marks.tags.some((tag) => filters.tags.includes(tag))) {
+      return false;
+    }
     if (
       filters.countries.length &&
       !article.countries.some((country) => filters.countries.includes(country))
@@ -224,7 +230,12 @@ export async function buildCards(filters: FeedFilters): Promise<ClusterCard[]> {
   }
 
   const cards: ClusterCard[] = [];
+  const hidden = new Set(await hiddenIds());
+  const learning = await learnHiddenEnabled();
+  const muted = learning ? await muteTokens() : {};
+  const mutedTags = learning ? await muteTags() : {};
   for (const [id, members] of groups) {
+    if (hidden.has(id)) continue;
     const sorted = [...members].sort(
       (a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime(),
     );
@@ -234,6 +245,16 @@ export async function buildCards(filters: FeedFilters): Promise<ClusterCard[]> {
     if (filters.unreadOnly && viewed) continue;
     if (filters.multiOnly && !multiSource) continue;
     if (filters.attentionOnly && !members.some((item) => item.attention)) continue;
+    const leadText = `${lead.titleRu || lead.title} ${lead.summaryRu || lead.summary}`;
+    const tagRank = ["theory", "ai", "space", "medicine", "physics", "biology", "industry", "engineering"];
+    const tags = [
+      ...new Set(
+        members.flatMap(
+          (item) => classify(`${item.titleRu || item.title} ${item.summaryRu || item.summary}`).tags,
+        ),
+      ),
+    ].sort((a, b) => tagRank.indexOf(a) - tagRank.indexOf(b));
+    if (learning && looksMuted(leadText, muted, tags, mutedTags)) continue;
     const sources = [
       ...new Map(members.map((item) => [item.sourceId, { id: item.sourceId, name: item.sourceName }])).values(),
     ];
@@ -247,6 +268,7 @@ export async function buildCards(filters: FeedFilters): Promise<ClusterCard[]> {
       sources,
       articleIds: members.map((item) => item.id),
       topics: [...new Set(members.flatMap((item) => item.topics))],
+      tags,
       countries: [...new Set(members.flatMap((item) => item.countries))],
       modes: [...new Set(members.flatMap((item) => item.modes))],
       attention: members.some((item) => item.attention),

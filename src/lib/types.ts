@@ -5,6 +5,16 @@ export type Topic =
   | "society"
   | "incidents";
 
+export type ScienceTag =
+  | "ai"
+  | "space"
+  | "medicine"
+  | "industry"
+  | "physics"
+  | "biology"
+  | "theory"
+  | "engineering";
+
 export type Country =
   | "world"
   | "russia"
@@ -62,6 +72,7 @@ export interface ArticleRecord {
   publishedAt: string;
   language: string;
   topics: Topic[];
+  tags?: ScienceTag[];
   countries: Country[];
   modes: string[];
   clusterId: string;
@@ -82,6 +93,7 @@ export interface ClusterCard {
   sources: { id: string; name: string }[];
   articleIds: string[];
   topics: Topic[];
+  tags: ScienceTag[];
   countries: Country[];
   modes: string[];
   attention: boolean;
@@ -97,6 +109,7 @@ export interface FeedFilters {
   customFrom?: string;
   customTo?: string;
   topics: Topic[];
+  tags: ScienceTag[];
   countries: Country[];
   sources: string[];
   unreadOnly: boolean;
@@ -116,6 +129,8 @@ export interface PublicSettings {
   aiButton: AiButtonAction;
   refreshMinutes: number;
   attentionEnabled: boolean;
+  learnHidden: boolean;
+  hidden: { id: string; title: string }[];
   sources: SourceDef[];
 }
 

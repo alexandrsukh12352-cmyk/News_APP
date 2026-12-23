@@ -39,6 +39,9 @@ async function seed() {
     aiButton: "important",
     refreshMinutes: "20",
     attentionEnabled: "1",
+    learnHidden: "1",
+    hiddenIds: "[]",
+    muteTokens: "{}",
   };
   for (const [key, value] of Object.entries(defaults)) {
     await sql("insert into settings (key, value) values ($1, $2) on conflict (key) do nothing", [
@@ -193,8 +196,25 @@ export async function publicSettings(): Promise<PublicSettings> {
     aiButton: ((await getSetting("aiButton")) || "important") as AiButtonAction,
     refreshMinutes: Number((await getSetting("refreshMinutes")) || "20"),
     attentionEnabled: (await getSetting("attentionEnabled")) !== "0",
+    learnHidden: (await getSetting("learnHidden")) !== "0",
+    hidden: await hiddenCards(),
     sources: await listSources(),
   };
+}
+
+async function hiddenCards(): Promise<{ id: string; title: string }[]> {
+  const raw = await getSetting("hiddenIds");
+  let ids: string[] = [];
+  try {
+    ids = raw ? (JSON.parse(raw) as string[]) : [];
+  } catch {
+    ids = [];
+  }
+  const hidden = [];
+  for (const id of ids.slice(-30).reverse()) {
+    hidden.push({ id, title: (await getSetting(`hiddenTitle:${id}`)) || "Скрытая новость" });
+  }
+  return hidden;
 }
 
 export async function secretKey(): Promise<string> {
