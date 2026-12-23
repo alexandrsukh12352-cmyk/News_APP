@@ -37,6 +37,7 @@ import {
 import { limitResponse, takeLimit } from "./limit";
 import { assertPublicUrl } from "./net";
 import { buildCards, refreshFeeds, translatePending } from "./pipeline";
+import { loadEvents } from "./events";
 import { updatesForWatch, watchTokens } from "./saved";
 import { searchNews, searchScience } from "./research";
 import { hideCard, restoreCard } from "./taste";
@@ -62,6 +63,7 @@ export async function handleApi(request: Request): Promise<Response> {
   const path = url.pathname.replace(/\/$/, "") || "/";
 
   if (path === "/api/feed" && request.method === "GET") return feed(url);
+  if (path === "/api/events" && request.method === "GET") return eventsGet(url);
   if (path === "/api/refresh" && request.method === "POST") return refresh(url);
   if (path === "/api/translate" && request.method === "POST") return translate();
   if (path === "/api/settings" && request.method === "GET") return settingsGet();
@@ -82,6 +84,24 @@ export async function handleApi(request: Request): Promise<Response> {
   }
 
   return Response.json({ error: "Неизвестный запрос" }, { status: 404 });
+}
+
+async function eventsGet(url: URL) {
+  try {
+    const when = url.searchParams.get("when") === "tomorrow" ? "tomorrow" : "today";
+    const result = await loadEvents({
+      city: url.searchParams.get("city") || "moscow",
+      when,
+      lane: url.searchParams.get("lane") || undefined,
+      group: url.searchParams.get("group") || undefined,
+      sub: url.searchParams.get("sub") || undefined,
+      freeOnly: url.searchParams.get("free") === "1",
+      query: url.searchParams.get("q") || undefined,
+    });
+    return Response.json(result);
+  } catch {
+    return Response.json({ error: "Не удалось загрузить события" }, { status: 502 });
+  }
 }
 
 async function feed(url: URL) {

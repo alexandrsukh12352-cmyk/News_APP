@@ -12,6 +12,7 @@ import {
 import { TAG_FILTER_LABELS, TAG_LABELS } from "@/lib/classify";
 import { INTEREST_LABELS, INTERESTS } from "@/lib/interests";
 import { DesktopChrome } from "@/components/desktop-chrome";
+import { EventsPane } from "@/components/events-pane";
 import { safeImageUrl } from "@/lib/image-url";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -236,7 +237,7 @@ export function NewsApp() {
   const [error, setError] = useState("");
   const [filterOpen, setFilterOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [tab, setTab] = useState<"feed" | "chat">("feed");
+  const [tab, setTab] = useState<"feed" | "events" | "chat">("feed");
   const [settings, setSettings] = useState<PublicSettings | null>(null);
   const [bookmarks, setBookmarks] = useState<BookmarkRecord[]>([]);
   const [watches, setWatches] = useState<WatchView[]>([]);
@@ -1040,6 +1041,8 @@ export function NewsApp() {
       </div>
       </div>
 
+      {tab === "events" ? <EventsPane /> : null}
+
       {tab === "chat" ? (
         <ChatDock
           hasKey={Boolean(settings?.hasKey)}
@@ -1078,6 +1081,9 @@ export function NewsApp() {
           }}
         >
           Лента
+        </button>
+        <button className={tab === "events" ? "tab active" : "tab"} onClick={() => setTab("events")}>
+          Афиша
         </button>
         <button className={tab === "chat" ? "tab active" : "tab"} onClick={() => setTab("chat")}>
           Чат ИИ

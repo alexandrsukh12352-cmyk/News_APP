@@ -744,9 +744,87 @@ body:has(.desktop-titlebar) nextjs-portal {
   color: #7a6a5c;
 }
 
+.events-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+
+.event-city {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.event-city select,
+.event-search {
+  height: 36px;
+  border: 1px solid rgba(120, 92, 64, 0.18);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.7);
+  padding: 0 10px;
+}
+
+.event-search {
+  min-width: 160px;
+  flex: 1;
+}
+
+.event-map {
+  height: 240px;
+  margin: 0 16px 10px;
+  border-radius: 18px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.75);
+  z-index: 0;
+}
+
+.event-map .leaflet-container {
+  height: 100%;
+  width: 100%;
+}
+
+.event-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 16px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.event-card {
+  text-align: left;
+  border: 1px solid rgba(255, 255, 255, 0.75);
+  background: rgba(255, 252, 248, 0.78);
+  border-radius: 16px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: inherit;
+}
+
+.event-card span,
+.event-card em,
+.event-card small,
+.event-note {
+  color: #7a6a5c;
+  font-size: 12px;
+  font-style: normal;
+}
+
+.event-card.picked {
+  margin: 0 16px 10px;
+}
+
 .tabbar {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   gap: 8px;
   margin: 0 16px calc(14px + env(safe-area-inset-bottom));
   padding: 8px;
