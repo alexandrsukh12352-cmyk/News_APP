@@ -8,6 +8,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { DesktopChrome } from "@/components/desktop-chrome";
+import { safeImageUrl } from "@/lib/image-url";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -523,8 +524,8 @@ export function NewsApp() {
                 <div
                   className="card-photo"
                   style={
-                    card.imageUrl
-                      ? { backgroundImage: `url("${card.imageUrl}")` }
+                    safeImageUrl(card.imageUrl)
+                      ? { backgroundImage: `url("${safeImageUrl(card.imageUrl)}")` }
                       : undefined
                   }
                 />

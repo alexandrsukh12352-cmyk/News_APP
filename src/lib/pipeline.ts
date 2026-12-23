@@ -8,6 +8,7 @@ import {
   secretKey,
   upsertArticle,
 } from "./db";
+import { safeImageUrl } from "./image-url";
 import { loadFeed } from "./rss";
 import { detectLanguage, hashId } from "./text";
 import { translateToRussian } from "./ai";
@@ -72,7 +73,7 @@ async function runRefresh(): Promise<RefreshResult> {
             previous?.summaryRu ?? (language === "ru" ? item.summary : null),
           body: previous?.body ?? null,
           bodyRu: previous?.bodyRu ?? null,
-          imageUrl: item.imageUrl || previous?.imageUrl || null,
+          imageUrl: safeImageUrl(item.imageUrl) || safeImageUrl(previous?.imageUrl) || null,
           publishedAt: item.publishedAt,
           language,
           topics: marks.topics,
@@ -241,7 +242,7 @@ export async function buildCards(filters: FeedFilters): Promise<ClusterCard[]> {
       title: lead.titleRu || lead.title,
       titleOriginal: lead.title,
       summary: lead.summaryRu || lead.summary,
-      imageUrl: lead.imageUrl,
+      imageUrl: safeImageUrl(lead.imageUrl),
       publishedAt: sorted[0].publishedAt,
       sources,
       articleIds: members.map((item) => item.id),

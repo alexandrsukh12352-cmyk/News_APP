@@ -1,4 +1,5 @@
 import { XMLParser } from "fast-xml-parser";
+import { safeImageUrl } from "./image-url";
 import { fetchText } from "./net";
 import { stripHtml } from "./text";
 
@@ -34,19 +35,22 @@ function textOf(value: unknown): string {
 function pickImage(item: Record<string, unknown>): string | null {
   const enclosure = item.enclosure as { "@_url"?: string; "@_type"?: string } | undefined;
   if (enclosure?.["@_url"] && (!enclosure["@_type"] || enclosure["@_type"].startsWith("image"))) {
-    return enclosure["@_url"];
+    const image = safeImageUrl(enclosure["@_url"]);
+    if (image) return image;
   }
   const media = item["media:content"] as
     | { "@_url"?: string }
     | { "@_url"?: string }[]
     | undefined;
   const mediaItem = Array.isArray(media) ? media[0] : media;
-  if (mediaItem?.["@_url"]) return mediaItem["@_url"];
+  const mediaImage = safeImageUrl(mediaItem?.["@_url"]);
+  if (mediaImage) return mediaImage;
   const thumb = item["media:thumbnail"] as { "@_url"?: string } | undefined;
-  if (thumb?.["@_url"]) return thumb["@_url"];
+  const thumbImage = safeImageUrl(thumb?.["@_url"]);
+  if (thumbImage) return thumbImage;
   const html = `${textOf(item.description)} ${textOf(item["content:encoded"])}`;
   const match = html.match(/<img[^>]+src=["']([^"']+)["']/i);
-  return match?.[1] ?? null;
+  return safeImageUrl(match?.[1] ?? null);
 }
 
 function parseDate(value: string): string {

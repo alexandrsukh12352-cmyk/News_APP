@@ -92,7 +92,7 @@ async function feed(url: URL) {
 }
 
 async function refresh() {
-  if (!takeLimit("refresh", 2, 60_000)) {
+  if (!(await takeLimit("refresh", 2, 60_000))) {
     return limitResponse("Ленту можно обновить чуть позже.");
   }
   try {
@@ -105,7 +105,7 @@ async function refresh() {
 }
 
 async function translate() {
-  if (!takeLimit("translate", 8, 60_000)) {
+  if (!(await takeLimit("translate", 8, 60_000))) {
     return limitResponse("Перевод продолжится через несколько секунд.");
   }
   try {
@@ -213,7 +213,7 @@ async function chatGet(url: URL) {
 }
 
 async function chatPost(request: Request) {
-  if (!takeLimit("chat", 12, 10 * 60_000)) {
+  if (!(await takeLimit("chat", 12, 10 * 60_000))) {
     return limitResponse("Слишком много запросов к чату. Подождите немного.");
   }
   const body = (await request.json()) as {
@@ -294,7 +294,7 @@ async function chatPost(request: Request) {
 }
 
 async function storyPreview(id: string) {
-  if (!takeLimit("story", 40, 10 * 60_000)) {
+  if (!(await takeLimit("story", 40, 10 * 60_000))) {
     return limitResponse("Слишком много открытых новостей. Подождите немного.");
   }
   const articles = (await listArticles()).filter(
@@ -344,7 +344,7 @@ async function storyPreview(id: string) {
 }
 
 async function storyGet(id: string) {
-  if (!takeLimit("story", 40, 10 * 60_000)) {
+  if (!(await takeLimit("story", 40, 10 * 60_000))) {
     return limitResponse("Слишком много открытых новостей. Подождите немного.");
   }
   const articles = (await listArticles()).filter(

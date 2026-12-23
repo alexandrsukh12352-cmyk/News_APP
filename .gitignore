@@ -45,6 +45,7 @@ next-env.d.ts
 /dist
 /release
 /.pglite
+/.pglite.key
 /mobile-dist
 /android/.gradle
 /android/app/build

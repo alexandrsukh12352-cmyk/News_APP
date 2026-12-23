@@ -39,6 +39,14 @@ CREATE INDEX IF NOT EXISTS idx_articles_published ON articles(published_at);
 CREATE INDEX IF NOT EXISTS idx_articles_cluster ON articles(cluster_id);
 CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages(thread_id);
 
+CREATE TABLE IF NOT EXISTS rate_hits (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  hit_at BIGINT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_rate_hits_name ON rate_hits(name, hit_at);
+
 CREATE TABLE IF NOT EXISTS schema_migrations (
   name TEXT PRIMARY KEY
 );

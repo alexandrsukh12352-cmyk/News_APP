@@ -1,5 +1,5 @@
 import { DEFAULT_SOURCES } from "./sources";
-import { freshDataKey, isSealed, openSecret, sealSecret } from "./secret";
+import { isSealed, openSecret, sealSecret } from "./secret";
 import { sql } from "@/lib/sql";
 import type {
   AiButtonAction,
@@ -53,18 +53,50 @@ async function seed() {
       ["main", null, "Основной чат", "chat", new Date().toISOString()],
     );
   }
+  await dataKey();
+}
+
+async function deriveDataKey(material: string): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(`svodka-data-key:${material}`),
+  );
+  let text = "";
+  for (const byte of new Uint8Array(digest)) text += String.fromCharCode(byte);
+  return btoa(text);
+}
+
+async function externalDataKey(): Promise<string> {
+  const databaseUrl = typeof process !== "undefined" ? process.env.DATABASE_URL?.trim() || "" : "";
+  if (databaseUrl) return deriveDataKey(databaseUrl);
+  if (typeof window !== "undefined") {
+    const { readOrCreateFileKey } = await import("@/lib/data-key-browser");
+    return readOrCreateFileKey();
+  }
+  const { readOrCreateFileKey } = await import("@/lib/data-key-node");
+  return readOrCreateFileKey();
 }
 
 async function dataKey(): Promise<string> {
-  const rows = await sql<{ value: string }>("select value from settings where key = $1", ["dataKey"]);
-  if (rows[0]?.value) return rows[0].value;
-  const created = freshDataKey();
-  await sql("insert into settings (key, value) values ($1, $2) on conflict (key) do nothing", [
-    "dataKey",
-    created,
-  ]);
-  const stored = await sql<{ value: string }>("select value from settings where key = $1", ["dataKey"]);
-  return stored[0]?.value || created;
+  const key = await externalDataKey();
+  const legacy = await sql<{ value: string }>("select value from settings where key = $1", ["dataKey"]);
+  const legacyKey = legacy[0]?.value || "";
+  if (!legacyKey) return key;
+
+  const stored = await sql<{ value: string }>("select value from settings where key = $1", ["apiKey"]);
+  const current = stored[0]?.value || "";
+  if (current) {
+    try {
+      const plain = await openSecret(current, legacyKey);
+      if (!plain) return legacyKey;
+      const sealed = await sealSecret(plain, key);
+      await sql("update settings set value = $1 where key = $2", [sealed, "apiKey"]);
+    } catch {
+      return legacyKey;
+    }
+  }
+  await sql("delete from settings where key = $1", ["dataKey"]);
+  return key;
 }
 
 export async function getSetting(key: string): Promise<string> {

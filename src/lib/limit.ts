@@ -1,14 +1,34 @@
-const hits = new Map<string, number[]>();
+import { sql } from "@/lib/sql";
+import { hashId } from "./text";
 
-export function takeLimit(name: string, max: number, windowMs: number): boolean {
+let tableReady: Promise<void> | null = null;
+
+async function ensureTable() {
+  tableReady ??= sql(
+    `create table if not exists rate_hits (
+      id text primary key,
+      name text not null,
+      hit_at bigint not null
+    )`,
+  ).then(() => undefined);
+  await tableReady;
+}
+
+export async function takeLimit(name: string, max: number, windowMs: number): Promise<boolean> {
+  await ensureTable();
   const now = Date.now();
-  const recent = (hits.get(name) || []).filter((time) => now - time < windowMs);
-  if (recent.length >= max) {
-    hits.set(name, recent);
-    return false;
-  }
-  recent.push(now);
-  hits.set(name, recent);
+  const cutoff = now - windowMs;
+  await sql("delete from rate_hits where hit_at < $1", [cutoff]);
+  const rows = await sql<{ n: string }>(
+    "select count(*)::text as n from rate_hits where name = $1 and hit_at >= $2",
+    [name, cutoff],
+  );
+  if (Number(rows[0]?.n || 0) >= max) return false;
+  await sql("insert into rate_hits (id, name, hit_at) values ($1, $2, $3)", [
+    hashId(`${name}-${now}-${Math.random()}`),
+    name,
+    now,
+  ]);
   return true;
 }
 
