@@ -109,9 +109,9 @@ export function parseFeed(xml: string): FeedItem[] {
     .filter((item) => item.title && item.url.startsWith("http"));
 }
 
-export async function loadFeed(url: string): Promise<FeedItem[]> {
+export async function loadFeed(url: string, timeoutMs = 6000): Promise<FeedItem[]> {
   const result = await fetchText(url, {
-    timeoutMs: 16000,
+    timeoutMs,
     accept: "application/rss+xml, application/atom+xml, application/xml, text/xml, */*",
   });
   if (result.status >= 400) {

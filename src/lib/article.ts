@@ -27,10 +27,10 @@ export function imageFromHtml(html: string, pageUrl: string): string | null {
   return null;
 }
 
-export async function fetchArticleImage(url: string): Promise<string | null> {
+export async function fetchArticleImage(url: string, timeoutMs = 10000): Promise<string | null> {
   try {
     const result = await fetchText(url, {
-      timeoutMs: 10000,
+      timeoutMs,
       maxBytes: 250_000,
       accept: "text/html,application/xhtml+xml",
     });

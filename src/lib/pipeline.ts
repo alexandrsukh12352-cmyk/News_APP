@@ -3,7 +3,6 @@ import { classify } from "./classify";
 import { clusterArticles } from "./cluster";
 import { classifyInterests } from "./interests";
 import {
-  getArticle,
   listArticles,
   listSources,
   publicSettings,
@@ -18,6 +17,7 @@ import { hiddenIds, learnHiddenEnabled, looksMuted, muteTags, muteTokens } from 
 import type { ArticleRecord, ClusterCard, FeedFilters, InterestId, SourceDef } from "./types";
 
 let refreshing: Promise<RefreshResult> | null = null;
+let refreshingScope: "interests" | "all" | null = null;
 
 export interface RefreshResult {
   added: number;
@@ -26,27 +26,33 @@ export interface RefreshResult {
   translationError?: string;
 }
 
-export async function refreshFeeds(): Promise<RefreshResult> {
-  if (refreshing) return refreshing;
-  refreshing = runRefresh().finally(() => {
+export async function refreshFeeds(scope: "interests" | "all" = "all"): Promise<RefreshResult> {
+  if (refreshing && (refreshingScope === "all" || refreshingScope === scope)) return refreshing;
+  if (refreshing) await refreshing;
+  refreshingScope = scope;
+  refreshing = runRefresh(scope).finally(() => {
     refreshing = null;
+    refreshingScope = null;
   });
   return refreshing;
 }
 
-async function runRefresh(): Promise<RefreshResult> {
-  const sources = (await listSources()).filter((source) => source.enabled);
+async function runRefresh(scope: "interests" | "all"): Promise<RefreshResult> {
+  const sources = (await listSources()).filter(
+    (source) => source.enabled && (scope === "all" || source.shelf === "interest"),
+  );
+  const settings = await publicSettings();
   const existing = new Map((await listArticles()).map((article) => [article.id, article]));
   const report: RefreshResult["sources"] = [];
   let added = 0;
 
-  const loaded = await mapLimit(sources, 4, async (source) => {
+  const loaded = await mapLimit(sources, 12, async (source) => {
     try {
       try {
-        return { source, items: await loadFeed(source.feedUrl) };
+        return { source, items: await loadFeed(source.feedUrl, 6000) };
       } catch (error) {
         if (!source.fallbackUrl) throw error;
-        return { source, items: await loadFeed(source.fallbackUrl) };
+        return { source, items: await loadFeed(source.fallbackUrl, 6000) };
       }
     } catch (error) {
       return { source, error };
@@ -61,7 +67,17 @@ async function runRefresh(): Promise<RefreshResult> {
       let count = 0;
       for (const item of items.slice(0, 80)) {
         const id = hashId(`${source.id}|${item.url}`);
-        const previous = existing.get(id) ?? (await getArticle(id));
+        const previous = existing.get(id);
+        if (previous) {
+          const imageUrl = safeImageUrl(item.imageUrl) || safeImageUrl(previous.imageUrl) || null;
+          if (imageUrl && imageUrl !== previous.imageUrl) {
+            previous.imageUrl = imageUrl;
+            await upsertArticle(previous);
+            existing.set(id, previous);
+          }
+          count += 1;
+          continue;
+        }
         const language = detectLanguage(`${item.title} ${item.summary}`);
         const marks = classify(`${item.title} ${item.summary}`);
         const article: ArticleRecord = {
@@ -70,29 +86,28 @@ async function runRefresh(): Promise<RefreshResult> {
           sourceName: source.name,
           url: item.url,
           title: item.title,
-          titleRu: previous?.titleRu ?? (language === "ru" ? item.title : null),
+          titleRu: language === "ru" ? item.title : null,
           summary: item.summary,
-          summaryRu:
-            previous?.summaryRu ?? (language === "ru" ? item.summary : null),
-          body: previous?.body ?? null,
-          bodyRu: previous?.bodyRu ?? null,
-          imageUrl: safeImageUrl(item.imageUrl) || safeImageUrl(previous?.imageUrl) || null,
+          summaryRu: language === "ru" ? item.summary : null,
+          body: null,
+          bodyRu: null,
+          imageUrl: safeImageUrl(item.imageUrl),
           publishedAt: item.publishedAt,
           language,
           topics: marks.topics,
           tags: marks.tags,
           countries: marks.countries,
           modes: marks.modes,
-          clusterId: previous?.clusterId ?? id,
-          attention: (await publicSettings()).attentionEnabled ? marks.attention : false,
+          clusterId: id,
+          attention: settings.attentionEnabled ? marks.attention : false,
           attentionReason: marks.attention ? "В тексте есть признаки острого или серьёзного события." : null,
-          viewed: previous?.viewed ?? false,
-          originHint: previous?.originHint ?? null,
-          fetchedBody: previous?.fetchedBody ?? false,
+          viewed: false,
+          originHint: null,
+          fetchedBody: false,
         };
         await upsertArticle(article);
         existing.set(id, article);
-        if (!previous) added += 1;
+        added += 1;
         count += 1;
       }
       report.push({ id: source.id, name: source.name, ok: true, count });
@@ -108,12 +123,15 @@ async function runRefresh(): Promise<RefreshResult> {
   }
 
   const clustered = clusterArticles(await listArticles());
-  for (const article of clustered) await upsertArticle(article);
+  for (const article of clustered) {
+    const previous = existing.get(article.id);
+    if (previous && previous.clusterId === article.clusterId) continue;
+    await upsertArticle(article);
+  }
 
-  await fillMissingImages(90);
+  await fillMissingImages(4);
 
-  const translation = await translatePending(24);
-  return { added, sources: report, translated: translation.translated, translationError: translation.error };
+  return { added, sources: report, translated: 0 };
 }
 
 async function fillMissingImages(limit: number) {
@@ -121,8 +139,8 @@ async function fillMissingImages(limit: number) {
     .filter((article) => !safeImageUrl(article.imageUrl))
     .sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime())
     .slice(0, limit);
-  await mapLimit(missing, 3, async (article) => {
-    const imageUrl = await fetchArticleImage(article.url);
+  await mapLimit(missing, 2, async (article) => {
+    const imageUrl = await fetchArticleImage(article.url, 4000);
     if (!imageUrl) return;
     article.imageUrl = imageUrl;
     await upsertArticle(article);

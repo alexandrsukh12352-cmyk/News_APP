@@ -42,7 +42,7 @@ export async function handleApi(request: Request): Promise<Response> {
   const path = url.pathname.replace(/\/$/, "") || "/";
 
   if (path === "/api/feed" && request.method === "GET") return feed(url);
-  if (path === "/api/refresh" && request.method === "POST") return refresh();
+  if (path === "/api/refresh" && request.method === "POST") return refresh(url);
   if (path === "/api/translate" && request.method === "POST") return translate();
   if (path === "/api/settings" && request.method === "GET") return settingsGet();
   if (path === "/api/settings" && request.method === "POST") return settingsPost(request);
@@ -67,9 +67,10 @@ async function feed(url: URL) {
     const interestIds = new Set(
       (await listSources()).filter((source) => source.shelf === "interest").map((source) => source.id),
     );
-    if (articles.length === 0 || (url.searchParams.get("shelf") === "interests" && !articles.some((article) => interestIds.has(article.sourceId)))) {
-      if (await takeLimit("refresh", 2, 60_000)) await refreshFeeds();
-    }
+    const needsRefresh =
+      articles.length === 0 ||
+      (url.searchParams.get("shelf") === "interests" &&
+        !articles.some((article) => interestIds.has(article.sourceId)));
     const filters: FeedFilters = {
       recency: (url.searchParams.get("recency") as Recency) || "today",
       customFrom: url.searchParams.get("from") || undefined,
@@ -98,6 +99,7 @@ async function feed(url: URL) {
       total: (await listArticles()).length,
       hasKey: settings.hasKey,
       pendingTranslation,
+      needsRefresh,
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Лента не загрузилась";
@@ -105,12 +107,13 @@ async function feed(url: URL) {
   }
 }
 
-async function refresh() {
+async function refresh(url: URL) {
   if (!(await takeLimit("refresh", 2, 60_000))) {
     return limitResponse("Ленту можно обновить чуть позже.");
   }
   try {
-    const result = await refreshFeeds();
+    const scope = url.searchParams.get("shelf") === "interests" ? "interests" : "all";
+    const result = await refreshFeeds(scope);
     return Response.json(result);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Обновить ленту не удалось";

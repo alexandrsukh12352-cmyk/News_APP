@@ -105,7 +105,11 @@ async function readJson<T>(response: Response): Promise<T> {
   try {
     return JSON.parse(text) as T;
   } catch {
-    throw new Error("Сервер вернул ответ, который нельзя прочитать.");
+    throw new Error(
+      text.trim().startsWith("<")
+        ? "Сервер не успел ответить. Нажмите обновление ещё раз."
+        : "Сервер вернул ответ, который нельзя прочитать.",
+    );
   }
 }
 
@@ -233,6 +237,9 @@ export function NewsApp() {
   const feedRef = useRef<HTMLDivElement>(null);
   const holdTimer = useRef<number | null>(null);
   const held = useRef(false);
+  const collecting = useRef(false);
+  const queryRef = useRef("");
+  const [loadedQuery, setLoadedQuery] = useState<string | null>(null);
 
   const query = useMemo(() => {
     const params = new URLSearchParams();
@@ -253,26 +260,39 @@ export function NewsApp() {
     if (filters.sort) params.set("sort", filters.sort);
     return params.toString();
   }, [filters]);
+  queryRef.current = query;
 
   async function loadFeed() {
     try {
-      const response = await fetch(`/api/feed?${query}`);
+      const response = await fetch(`/api/feed?${queryRef.current}`);
       const data = await readJson<{
         cards: ClusterCard[];
         error?: string;
         hasKey?: boolean;
         pendingTranslation?: number;
+        needsRefresh?: boolean;
       }>(response);
       if (!response.ok) throw new Error(data.error || "Лента не загрузилась");
       setCards(data.cards);
+      setLoadedQuery(queryRef.current);
       setError("");
-      if (!data.hasKey && (data.pendingTranslation || 0) > 0) {
+      if (data.needsRefresh && !collecting.current) {
+        collecting.current = true;
+        setLoading(true);
+        setStatus("Собираю материалы…");
+        void refresh(queryRef.current.includes("shelf=interests") ? "interests" : "all").finally(() => {
+          collecting.current = false;
+          setLoading(false);
+        });
+      } else if (!data.hasKey && (data.pendingTranslation || 0) > 0) {
         setStatus("Иностранные материалы пока без перевода: укажите ключ API во вкладке «Настройки».");
       }
     } catch (err) {
+      setCards([]);
+      setLoadedQuery(queryRef.current);
       setError(err instanceof Error ? err.message : "Лента не загрузилась");
     } finally {
-      setLoading(false);
+      if (!collecting.current) setLoading(false);
     }
   }
 
@@ -298,25 +318,41 @@ export function NewsApp() {
           error?: string;
           hasKey?: boolean;
           pendingTranslation?: number;
+          needsRefresh?: boolean;
         }>(response);
         if (!response.ok) throw new Error(data.error || "Лента не загрузилась");
         if (!cancelled) {
           setCards(data.cards);
+          setLoadedQuery(query);
           setError("");
-          if (!data.hasKey && (data.pendingTranslation || 0) > 0) {
+          if (data.needsRefresh && !collecting.current) {
+            collecting.current = true;
+            setLoading(true);
+            setStatus("Собираю материалы…");
+            void refresh(query.includes("shelf=interests") ? "interests" : "all").finally(() => {
+              collecting.current = false;
+              if (!cancelled) setLoading(false);
+            });
+          } else if (!data.hasKey && (data.pendingTranslation || 0) > 0) {
             setStatus("Иностранные материалы пока без перевода: укажите ключ API во вкладке «Настройки».");
           }
         }
       })
       .catch((err: unknown) => {
-        if (!cancelled) setError(err instanceof Error ? err.message : "Лента не загрузилась");
+        if (!cancelled) {
+          setCards([]);
+          setLoadedQuery(query);
+          setError(err instanceof Error ? err.message : "Лента не загрузилась");
+        }
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!cancelled && !collecting.current) setLoading(false);
       });
     return () => {
       cancelled = true;
     };
+    // Feed reload follows the query. Refresh is started from this effect when the shelf is empty.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query]);
 
   useEffect(() => {
@@ -365,15 +401,18 @@ export function NewsApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings?.refreshMinutes]);
 
-  async function refresh() {
+  async function refresh(scope: "all" | "interests" = "all") {
     setStatus("Обновляю ленты…");
     try {
-      const response = await fetch("/api/refresh", { method: "POST" });
+      const response = await fetch(scope === "interests" ? "/api/refresh?shelf=interests" : "/api/refresh", {
+        method: "POST",
+      });
       const data = await readJson<{
         added?: number;
         sources?: { ok: boolean }[];
         error?: string;
       }>(response);
+      if (response.status === 429) throw new Error(data.error || "Ленту можно обновить чуть позже.");
       if (!response.ok) throw new Error(data.error || "Обновить ленту не удалось.");
       const failed = (data.sources || []).filter((item) => !item.ok).length;
       setStatus(
@@ -384,6 +423,7 @@ export function NewsApp() {
       await loadFeed();
     } catch (err) {
       setStatus(err instanceof Error ? err.message : "Обновить ленту не удалось.");
+      setLoading(false);
     }
   }
 
@@ -612,9 +652,9 @@ export function NewsApp() {
 
       <div className="feed-wrap">
         <div className="feed" id="news-feed" ref={feedRef}>
-          {loading ? <p className="empty">Собираю свежие материалы…</p> : null}
-          {error ? <p className="empty error">{error}</p> : null}
-          {!loading && !error && cards.length === 0 ? (
+          {loading || loadedQuery !== query ? <p className="empty">Собираю свежие материалы…</p> : null}
+          {error && loadedQuery === query ? <p className="empty error">{error}</p> : null}
+          {loadedQuery === query && !loading && !error && cards.length === 0 ? (
             <p className="empty">
               {filters.shelf === "interests"
                 ? "По этим интересам пока пусто. Обновите ленту или смените период."
@@ -622,7 +662,7 @@ export function NewsApp() {
             </p>
           ) : null}
           <div className="card-grid">
-            {cards.map((card) => (
+            {(loadedQuery === query ? cards : []).map((card) => (
               <article
                 key={card.id}
                 className="news-card"

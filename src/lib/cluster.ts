@@ -42,15 +42,6 @@ function sameToken(left: string, right: string) {
   return left === right || (left.length >= 6 && right.length >= 6 && stem(left) === stem(right));
 }
 
-function distinctiveShare(left: string[], right: string[]) {
-  return left.some(
-    (token) =>
-      token.length >= 5 &&
-      !COMMON.has(token) &&
-      right.some((other) => !COMMON.has(other) && sameToken(token, other)),
-  );
-}
-
 export function listingBody(body: string) {
   return (body.match(/\b\d{1,2}:\d{2}\b/g) || []).length >= 4;
 }
@@ -141,22 +132,35 @@ export function clusterArticles(articles: ArticleRecord[]): ArticleRecord[] {
     if (pa !== pb) parent[pb] = pa;
   }
 
-  const prepared = articles.map((article) => ({
-    article,
-    tokens: tokens(`${article.titleRu || article.title} ${article.title}`),
-    time: new Date(article.publishedAt).getTime(),
-  }));
+  const prepared = articles
+    .map((article) => {
+      const itemTokens = tokens(`${article.titleRu || article.title} ${article.title}`);
+      return {
+        article,
+        tokens: itemTokens,
+        tokenSet: new Set(itemTokens),
+        distinctive: itemTokens.filter((token) => token.length >= 5 && !COMMON.has(token)),
+        stems: new Set(
+          itemTokens.filter((token) => token.length >= 6 && !COMMON.has(token)).map(stem),
+        ),
+        time: new Date(article.publishedAt).getTime(),
+      };
+    })
+    .sort((left, right) => left.time - right.time);
 
   for (let i = 0; i < prepared.length; i += 1) {
     for (let j = i + 1; j < prepared.length; j += 1) {
+      const gap = prepared[j].time - prepared[i].time;
+      if (gap > WINDOW_MS) break;
       const sameSource = prepared[i].article.sourceId === prepared[j].article.sourceId;
-      const gap = Math.abs(prepared[i].time - prepared[j].time);
       if (gap > (sameSource ? SAME_SOURCE_WINDOW_MS : WINDOW_MS)) continue;
       const score = jaccard(prepared[i].tokens, prepared[j].tokens);
-      const shared = prepared[i].tokens.filter((token) =>
-        prepared[j].tokens.includes(token),
-      ).length;
-      const named = distinctiveShare(prepared[i].tokens, prepared[j].tokens);
+      let shared = 0;
+      for (const token of prepared[i].tokens) if (prepared[j].tokenSet.has(token)) shared += 1;
+      const named = prepared[i].distinctive.some(
+        (token) =>
+          prepared[j].tokenSet.has(token) || (token.length >= 6 && prepared[j].stems.has(stem(token))),
+      );
       if (sameSource) {
         if (named && (score >= 0.62 || (shared >= 4 && score >= 0.45))) union(i, j);
         continue;
