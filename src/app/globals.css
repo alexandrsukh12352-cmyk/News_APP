@@ -223,6 +223,17 @@
   color: #fffaf4;
 }
 
+.feed-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+
+.feed-pane.is-hidden {
+  display: none;
+}
+
 .feed-wrap {
   display: grid;
   grid-template-columns: 1fr 18px;
@@ -243,10 +254,27 @@
 }
 
 .feed-scroll {
-  writing-mode: vertical-lr;
-  direction: rtl;
-  width: 18px;
-  accent-color: #8d6b4e;
+  position: relative;
+  width: 14px;
+  border-radius: 999px;
+  background: rgba(255, 252, 248, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  touch-action: none;
+  cursor: pointer;
+}
+
+.feed-scroll.is-idle {
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+.feed-scroll-thumb {
+  position: absolute;
+  left: 2px;
+  right: 2px;
+  top: 0;
+  border-radius: 999px;
+  background: #8d6b4e;
 }
 
 .card-grid {

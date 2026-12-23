@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Flame,
   RefreshCw,
@@ -106,6 +106,100 @@ function formatTime(iso: string) {
 
 function toggle<T>(list: T[], value: T): T[] {
   return list.includes(value) ? list.filter((item) => item !== value) : [...list, value];
+}
+
+function FeedScrollbar({
+  feedRef,
+  revision,
+  active,
+}: {
+  feedRef: { current: HTMLDivElement | null };
+  revision: number;
+  active: boolean;
+}) {
+  const trackRef = useRef<HTMLDivElement>(null);
+  const dragOffset = useRef(0);
+  const [thumb, setThumb] = useState({ top: 0, height: 48, visible: false });
+
+  const sync = useCallback(() => {
+    const feed = feedRef.current;
+    const track = trackRef.current;
+    if (!feed || !track) return;
+    const overflow = feed.scrollHeight - feed.clientHeight;
+    const trackHeight = track.clientHeight;
+    if (overflow <= 1 || trackHeight <= 0) {
+      setThumb({ top: 0, height: trackHeight, visible: false });
+      return;
+    }
+    const height = Math.max(36, Math.round((feed.clientHeight / feed.scrollHeight) * trackHeight));
+    const top = Math.round((feed.scrollTop / overflow) * (trackHeight - height));
+    setThumb({ top, height, visible: true });
+  }, [feedRef]);
+
+  useEffect(() => {
+    const feed = feedRef.current;
+    if (!feed) return;
+    sync();
+    feed.addEventListener("scroll", sync, { passive: true });
+    const observer = new ResizeObserver(sync);
+    observer.observe(feed);
+    if (trackRef.current) observer.observe(trackRef.current);
+    return () => {
+      feed.removeEventListener("scroll", sync);
+      observer.disconnect();
+    };
+  }, [active, feedRef, revision, sync]);
+
+  function scrollFromPointer(clientY: number, offset: number) {
+    const feed = feedRef.current;
+    const track = trackRef.current;
+    if (!feed || !track) return;
+    const rect = track.getBoundingClientRect();
+    const overflow = feed.scrollHeight - feed.clientHeight;
+    const height = Math.max(36, Math.round((feed.clientHeight / feed.scrollHeight) * rect.height));
+    const travel = Math.max(1, rect.height - height);
+    const top = Math.min(travel, Math.max(0, clientY - rect.top - offset));
+    feed.scrollTop = (top / travel) * overflow;
+  }
+
+  return (
+    <div
+      ref={trackRef}
+      className={thumb.visible ? "feed-scroll" : "feed-scroll is-idle"}
+      role="scrollbar"
+      aria-label="Прокрутка ленты"
+      aria-controls="news-feed"
+      aria-orientation="vertical"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={
+        thumb.visible && trackRef.current
+          ? Math.round((thumb.top / Math.max(1, trackRef.current.clientHeight - thumb.height)) * 100)
+          : 0
+      }
+      onPointerDown={(event) => {
+        const track = trackRef.current;
+        if (!track || !thumb.visible) return;
+        const rect = track.getBoundingClientRect();
+        const onThumb = event.clientY >= rect.top + thumb.top && event.clientY <= rect.top + thumb.top + thumb.height;
+        dragOffset.current = onThumb ? event.clientY - rect.top - thumb.top : thumb.height / 2;
+        track.setPointerCapture(event.pointerId);
+        scrollFromPointer(event.clientY, dragOffset.current);
+      }}
+      onPointerMove={(event) => {
+        if (!trackRef.current?.hasPointerCapture(event.pointerId)) return;
+        scrollFromPointer(event.clientY, dragOffset.current);
+      }}
+      onWheel={(event) => {
+        const feed = feedRef.current;
+        if (!feed) return;
+        event.preventDefault();
+        feed.scrollTop += event.deltaY;
+      }}
+    >
+      <div className="feed-scroll-thumb" style={{ height: thumb.height, transform: `translateY(${thumb.top}px)` }} />
+    </div>
+  );
 }
 
 export function NewsApp() {
@@ -365,8 +459,7 @@ export function NewsApp() {
         </div>
       </header>
 
-      {tab === "feed" ? (
-      <>
+      <div className={tab === "feed" ? "feed-pane" : "feed-pane is-hidden"}>
       <div className="quick-row">
         <button
           className={!filters.mode ? "chip active" : "chip"}
@@ -390,7 +483,7 @@ export function NewsApp() {
       </div>
 
       <div className="feed-wrap">
-        <div className="feed" ref={feedRef}>
+        <div className="feed" id="news-feed" ref={feedRef}>
           {loading ? <p className="empty">Собираю свежие материалы…</p> : null}
           {error ? <p className="empty error">{error}</p> : null}
           {!loading && !error && cards.length === 0 ? (
@@ -437,23 +530,9 @@ export function NewsApp() {
             ))}
           </div>
         </div>
-        <input
-          className="feed-scroll"
-          type="range"
-          min={0}
-          max={100}
-          defaultValue={0}
-          aria-label="Прокрутка ленты"
-          onChange={(event) => {
-            const node = feedRef.current;
-            if (!node) return;
-            const max = node.scrollHeight - node.clientHeight;
-            node.scrollTop = (Number(event.target.value) / 100) * max;
-          }}
-        />
+        <FeedScrollbar feedRef={feedRef} revision={cards.length} active={tab === "feed"} />
       </div>
-      </>
-      ) : null}
+      </div>
 
       {tab === "chat" ? (
         <ChatDock hasKey={Boolean(settings?.hasKey)} model={settings?.model || ""} />
