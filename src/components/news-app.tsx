@@ -4,7 +4,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Flame,
   RefreshCw,
-  Settings,
   SlidersHorizontal,
   Sparkles,
 } from "lucide-react";
@@ -83,6 +82,18 @@ interface StoryPayload {
   needsKey: boolean;
 }
 
+async function readJson<T>(response: Response): Promise<T> {
+  const text = await response.text();
+  if (!text.trim()) {
+    throw new Error("Сервер вернул пустой ответ. Лента сейчас недоступна.");
+  }
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new Error("Сервер вернул ответ, который нельзя прочитать.");
+  }
+}
+
 function formatTime(iso: string) {
   return new Intl.DateTimeFormat("ru-RU", {
     day: "numeric",
@@ -103,7 +114,7 @@ export function NewsApp() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [filterOpen, setFilterOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [tab, setTab] = useState<"feed" | "chat" | "settings">("feed");
   const [settings, setSettings] = useState<PublicSettings | null>(null);
   const [preview, setPreview] = useState<{
     title: string;
@@ -136,7 +147,7 @@ export function NewsApp() {
   async function loadFeed() {
     try {
       const response = await fetch(`/api/feed?${query}`);
-      const data = (await response.json()) as { cards: ClusterCard[]; error?: string };
+      const data = await readJson<{ cards: ClusterCard[]; error?: string }>(response);
       if (!response.ok) throw new Error(data.error || "Лента не загрузилась");
       setCards(data.cards);
       setError("");
@@ -150,8 +161,8 @@ export function NewsApp() {
   useEffect(() => {
     let cancelled = false;
     fetch("/api/settings")
-      .then((response) => response.json())
-      .then((data: PublicSettings) => {
+      .then((response) => readJson<PublicSettings>(response))
+      .then((data) => {
         if (!cancelled) setSettings(data);
       })
       .catch(() => undefined);
@@ -164,7 +175,7 @@ export function NewsApp() {
     let cancelled = false;
     fetch(`/api/feed?${query}`)
       .then(async (response) => {
-        const data = (await response.json()) as { cards: ClusterCard[]; error?: string };
+        const data = await readJson<{ cards: ClusterCard[]; error?: string }>(response);
         if (!response.ok) throw new Error(data.error || "Лента не загрузилась");
         if (!cancelled) {
           setCards(data.cards);
@@ -195,11 +206,13 @@ export function NewsApp() {
     setStatus("Обновляю ленты…");
     try {
       const response = await fetch("/api/refresh", { method: "POST" });
-      const data = (await response.json()) as {
-        added: number;
-        sources: { ok: boolean }[];
-      };
-      const failed = data.sources.filter((item) => !item.ok).length;
+      const data = await readJson<{
+        added?: number;
+        sources?: { ok: boolean }[];
+        error?: string;
+      }>(response);
+      if (!response.ok) throw new Error(data.error || "Обновить ленту не удалось.");
+      const failed = (data.sources || []).filter((item) => !item.ok).length;
       setStatus(
         failed
           ? `Добавлено ${data.added}. Не ответили источников: ${failed}.`
@@ -299,12 +312,11 @@ export function NewsApp() {
           >
             <SlidersHorizontal size={18} />
           </button>
-          <button className="icon-btn" onClick={() => setSettingsOpen(true)} aria-label="Настройки">
-            <Settings size={18} />
-          </button>
         </div>
       </header>
 
+      {tab === "feed" ? (
+      <>
       <div className="quick-row">
         <button
           className={!filters.mode ? "chip active" : "chip"}
@@ -389,8 +401,37 @@ export function NewsApp() {
           }}
         />
       </div>
+      </>
+      ) : null}
 
-      <ChatDock hasKey={Boolean(settings?.hasKey)} model={settings?.model || ""} />
+      {tab === "chat" ? (
+        <ChatDock hasKey={Boolean(settings?.hasKey)} model={settings?.model || ""} />
+      ) : null}
+
+      {tab === "settings" && settings ? (
+        <SettingsPanel
+          settings={settings}
+          embedded
+          onClose={() => setTab("feed")}
+          onSaved={(next) => setSettings(next)}
+        />
+      ) : null}
+
+      {tab === "settings" && !settings ? (
+        <p className="empty">Загружаю настройки…</p>
+      ) : null}
+
+      <nav className="tabbar" aria-label="Разделы">
+        <button className={tab === "feed" ? "tab active" : "tab"} onClick={() => setTab("feed")}>
+          Лента
+        </button>
+        <button className={tab === "chat" ? "tab active" : "tab"} onClick={() => setTab("chat")}>
+          Чат ИИ
+        </button>
+        <button className={tab === "settings" ? "tab active" : "tab"} onClick={() => setTab("settings")}>
+          Настройки
+        </button>
+      </nav>
 
       {filterOpen ? (
         <div className="overlay">
@@ -599,16 +640,6 @@ export function NewsApp() {
         </div>
       ) : null}
 
-      {settingsOpen && settings ? (
-        <SettingsPanel
-          settings={settings}
-          onClose={() => setSettingsOpen(false)}
-          onSaved={(next) => {
-            setSettings(next);
-            setSettingsOpen(false);
-          }}
-        />
-      ) : null}
     </div>
   );
 }
@@ -617,10 +648,12 @@ function SettingsPanel({
   settings,
   onClose,
   onSaved,
+  embedded = false,
 }: {
   settings: PublicSettings;
   onClose: () => void;
   onSaved: (settings: PublicSettings) => void;
+  embedded?: boolean;
 }) {
   const [provider, setProvider] = useState(settings.provider);
   const [baseUrl, setBaseUrl] = useState(settings.baseUrl);
@@ -650,7 +683,7 @@ function SettingsPanel({
         sources: sources.map((source) => ({ id: source.id, enabled: source.enabled })),
       }),
     });
-    const data = (await response.json()) as PublicSettings & { error?: string };
+    const data = await readJson<PublicSettings & { error?: string }>(response);
     if (!response.ok) {
       setError(data.error || "Не удалось сохранить");
       return;
@@ -670,10 +703,8 @@ function SettingsPanel({
     setNewUrl("");
   }
 
-  return (
-    <div className="overlay center">
-      <button className="overlay-dim" aria-label="Закрыть настройки" onClick={onClose} />
-      <div className="settings-card">
+  const card = (
+      <div className={embedded ? "settings-card embedded" : "settings-card"}>
         <h2>Настройки</h2>
         <Label>Провайдер</Label>
         <select value={provider} onChange={(event) => setProvider(event.target.value as PublicSettings["provider"])}>
@@ -742,20 +773,28 @@ function SettingsPanel({
         </div>
         {error ? <p className="error">{error}</p> : null}
         <div className="filter-actions">
-          <Button variant="outline" className="round-btn" onClick={onClose}>
-            Назад
-          </Button>
+          {embedded ? null : (
+            <Button variant="outline" className="round-btn" onClick={onClose}>
+              Назад
+            </Button>
+          )}
           <Button className="round-btn" onClick={() => void save()}>
             Сохранить
           </Button>
         </div>
       </div>
+  );
+
+  if (embedded) return card;
+  return (
+    <div className="overlay center">
+      <button className="overlay-dim" aria-label="Закрыть настройки" onClick={onClose} />
+      {card}
     </div>
   );
 }
 
 function ChatDock({ hasKey, model }: { hasKey: boolean; model: string }) {
-  const [open, setOpen] = useState(false);
   const [threadId, setThreadId] = useState("main");
   const [threads, setThreads] = useState<ChatThread[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -769,17 +808,18 @@ function ChatDock({ hasKey, model }: { hasKey: boolean; model: string }) {
 
   useEffect(() => {
     void fetch(`/api/chat?thread=${threadId}`)
-      .then((response) => response.json())
-      .then((data: { threads: ChatThread[]; messages: ChatMessage[] }) => {
-        setThreads(data.threads);
-        setMessages(data.messages);
-      });
+      .then((response) => readJson<{ threads: ChatThread[]; messages: ChatMessage[] }>(response))
+      .then((data) => {
+        setThreads(data.threads || []);
+        setMessages(data.messages || []);
+      })
+      .catch(() => undefined);
   }, [threadId]);
 
   useEffect(() => {
     const node = logRef.current;
     if (node) node.scrollTop = node.scrollHeight;
-  }, [messages, open]);
+  }, [messages]);
 
   async function send() {
     if (!text.trim() || busy) return;
@@ -795,20 +835,18 @@ function ChatDock({ hasKey, model }: { hasKey: boolean; model: string }) {
         model: modelName,
       }),
     });
-    const data = (await response.json()) as { threads: ChatThread[]; messages: ChatMessage[] };
-    setThreads(data.threads);
-    setMessages(data.messages);
+    const data = await readJson<{ threads: ChatThread[]; messages: ChatMessage[] }>(response);
+    setThreads(data.threads || []);
+    setMessages(data.messages || []);
     setText("");
     setBusy(false);
   }
 
   return (
-    <section className={open ? "chat-dock" : "chat-dock collapsed"}>
+    <section className="chat-dock chat-page">
       <div className="chat-head">
-        <button className="text-btn" onClick={() => setOpen((value) => !value)}>
-          {open ? "Свернуть чат" : "Чат с ИИ"}
-        </button>
-        <div className={open ? "chat-controls" : "chat-controls collapsed-controls"}>
+        <strong>Чат ИИ</strong>
+        <div className="chat-controls">
           <select value={threadId} onChange={(event) => setThreadId(event.target.value)}>
             {threads.map((thread) => (
               <option key={thread.id} value={thread.id}>
@@ -830,30 +868,26 @@ function ChatDock({ hasKey, model }: { hasKey: boolean; model: string }) {
           <Input value={modelName} onChange={(event) => setModelDraft(event.target.value)} aria-label="Модель" />
         </div>
       </div>
-      {open ? (
-        <>
-          <div className="chat-log" ref={logRef}>
-            {!hasKey ? (
-              <p className="muted">Чтобы чат отвечал, укажите ключ API в настройках. Лента работает и без ключа.</p>
-            ) : null}
-            {messages.map((message) => (
-              <p key={message.id} className={message.role}>
-                {message.content}
-              </p>
-            ))}
-          </div>
-          <div className="chat-input">
-            <Textarea
-              value={text}
-              onChange={(event) => setText(event.target.value)}
-              placeholder="Например: дай 10 статей про устройство ИИ — 5 научно-популярных, 3 для научного сообщества и 2 совсем простых"
-            />
-            <Button className="round-btn" onClick={() => void send()} disabled={busy}>
-              {busy ? "Думаю…" : "Отправить"}
-            </Button>
-          </div>
-        </>
-      ) : null}
+      <div className="chat-log" ref={logRef}>
+        {!hasKey ? (
+          <p className="muted">Чтобы чат отвечал, укажите ключ API во вкладке «Настройки». Лента работает и без ключа.</p>
+        ) : null}
+        {messages.map((message) => (
+          <p key={message.id} className={message.role}>
+            {message.content}
+          </p>
+        ))}
+      </div>
+      <div className="chat-input">
+        <Textarea
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          placeholder="Например: дай 10 статей про устройство ИИ — 5 научно-популярных, 3 для научного сообщества и 2 совсем простых"
+        />
+        <Button className="round-btn" onClick={() => void send()} disabled={busy}>
+          {busy ? "Думаю…" : "Отправить"}
+        </Button>
+      </div>
     </section>
   );
 }

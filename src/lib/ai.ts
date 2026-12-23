@@ -23,8 +23,8 @@ export async function completeChat(options: {
   complexity?: Complexity;
   model?: string;
 }): Promise<string> {
-  const settings = publicSettings();
-  const key = secretKey();
+  const settings = await publicSettings();
+  const key = await secretKey();
   if (!key) throw new MissingKeyError();
   const model = options.model || settings.model;
   const temperature =

@@ -449,9 +449,61 @@
   color: #7a6a5c;
 }
 
+.tabbar {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin: 0 16px 14px;
+  padding: 8px;
+  border-radius: 22px;
+  background: rgba(255, 252, 248, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.75);
+}
+
+.tab {
+  border: 0;
+  border-radius: 16px;
+  background: transparent;
+  color: #4d4036;
+  padding: 10px 8px;
+  font-weight: 700;
+}
+
+.tab.active {
+  background: rgba(92, 70, 52, 0.9);
+  color: #fffaf4;
+}
+
+.settings-card.embedded {
+  margin: 0 16px 8px;
+  width: auto;
+  max-height: none;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.settings-card.embedded .filter-actions {
+  position: static;
+  background: transparent;
+  padding: 8px 0 0;
+}
+
+.chat-page {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.chat-page .chat-log {
+  flex: 1;
+  max-height: none;
+}
+
 .chat-dock {
   flex-shrink: 0;
-  margin: 0 16px 14px;
+  margin: 0 16px 8px;
   padding: 10px;
   border-radius: 22px;
   background: rgba(255, 252, 248, 0.7);

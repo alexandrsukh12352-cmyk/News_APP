@@ -9,13 +9,13 @@ export async function GET(
   context: { params: Promise<{ id: string }> },
 ) {
   const { id } = await context.params;
-  const articles = listArticles().filter(
+  const articles = (await listArticles()).filter(
     (article) => article.clusterId === id || article.id === id,
   );
   if (!articles.length) {
     return Response.json({ error: "Новость не найдена" }, { status: 404 });
   }
-  markViewed(articles.map((article) => article.id));
+  await markViewed(articles.map((article) => article.id));
 
   for (const article of articles) {
     const dirty =
@@ -29,9 +29,9 @@ export async function GET(
       article.fetchedBody = true;
       if (fetched.body) article.body = fetched.body;
       if (fetched.finalUrl.startsWith("http")) article.url = fetched.finalUrl;
-      upsertArticle(article);
+      await upsertArticle(article);
     }
-    if (secretKey() && article.language !== "ru") {
+    if ((await secretKey()) && article.language !== "ru") {
       try {
         if (!article.titleRu) article.titleRu = await translateToRussian(article.title);
         if (article.summary && !article.summaryRu) {
@@ -40,7 +40,7 @@ export async function GET(
         if (article.body && !article.bodyRu) {
           article.bodyRu = await translateToRussian(article.body);
         }
-        upsertArticle(article);
+        await upsertArticle(article);
       } catch (error) {
         if (!(error instanceof MissingKeyError)) {
           // Keep the original text if translation fails.
@@ -49,11 +49,11 @@ export async function GET(
     }
   }
 
-  const fresh = articles
-    .map((article) => getArticle(article.id))
-    .filter((article) => article !== null);
+  const fresh = (
+    await Promise.all(articles.map((article) => getArticle(article.id)))
+  ).filter((article) => article !== null);
   let differences = differenceNotes(fresh);
-  if (secretKey() && fresh.length > 1) {
+  if ((await secretKey()) && fresh.length > 1) {
     try {
       differences = await completeChat({
         complexity: "normal",
@@ -90,7 +90,7 @@ export async function GET(
         earliest.originHint ||
         "Это самая ранняя из собранных публикаций. Цепочка до первоисточника может быть неполной.",
     },
-    needsKey: !secretKey() && fresh.some((article) => article.language !== "ru"),
+    needsKey: !(await secretKey()) && fresh.some((article) => article.language !== "ru"),
   });
 }
 

@@ -30,8 +30,8 @@ export async function refreshFeeds(): Promise<RefreshResult> {
 }
 
 async function runRefresh(): Promise<RefreshResult> {
-  const sources = listSources().filter((source) => source.enabled);
-  const existing = new Map(listArticles().map((article) => [article.id, article]));
+  const sources = (await listSources()).filter((source) => source.enabled);
+  const existing = new Map((await listArticles()).map((article) => [article.id, article]));
   const report: RefreshResult["sources"] = [];
   let added = 0;
 
@@ -47,7 +47,7 @@ async function runRefresh(): Promise<RefreshResult> {
       let count = 0;
       for (const item of items.slice(0, 40)) {
         const id = hashId(`${source.id}|${item.url}`);
-        const previous = existing.get(id) ?? getArticle(id);
+        const previous = existing.get(id) ?? (await getArticle(id));
         const language = detectLanguage(`${item.title} ${item.summary}`);
         const marks = classify(`${item.title} ${item.summary}`);
         const article: ArticleRecord = {
@@ -69,13 +69,13 @@ async function runRefresh(): Promise<RefreshResult> {
           countries: marks.countries,
           modes: marks.modes,
           clusterId: previous?.clusterId ?? id,
-          attention: publicSettings().attentionEnabled ? marks.attention : false,
+          attention: (await publicSettings()).attentionEnabled ? marks.attention : false,
           attentionReason: marks.attention ? "В тексте есть признаки острого или серьёзного события." : null,
           viewed: previous?.viewed ?? false,
           originHint: previous?.originHint ?? null,
           fetchedBody: previous?.fetchedBody ?? false,
         };
-        upsertArticle(article);
+        await upsertArticle(article);
         existing.set(id, article);
         if (!previous) added += 1;
         count += 1;
@@ -92,12 +92,12 @@ async function runRefresh(): Promise<RefreshResult> {
     }
   }
 
-  const clustered = clusterArticles(listArticles());
-  for (const article of clustered) upsertArticle(article);
+  const clustered = clusterArticles(await listArticles());
+  for (const article of clustered) await upsertArticle(article);
 
   let translated = 0;
-  if (secretKey()) {
-    const pending = listArticles()
+  if (await secretKey()) {
+    const pending = (await listArticles())
       .filter((article) => article.language !== "ru" && !article.titleRu)
       .slice(0, 12);
     for (const article of pending) {
@@ -106,7 +106,7 @@ async function runRefresh(): Promise<RefreshResult> {
         if (article.summary) {
           article.summaryRu = await translateToRussian(article.summary);
         }
-        upsertArticle(article);
+        await upsertArticle(article);
         translated += 1;
       } catch {
         break;
@@ -136,8 +136,8 @@ function inRecency(iso: string, filters: FeedFilters): boolean {
   return true;
 }
 
-export function buildCards(filters: FeedFilters): ClusterCard[] {
-  const articles = listArticles().filter((article) => {
+export async function buildCards(filters: FeedFilters): Promise<ClusterCard[]> {
+  const articles = (await listArticles()).filter((article) => {
     if (!inRecency(article.publishedAt, filters)) return false;
     if (filters.sources.length && !filters.sources.includes(article.sourceId)) return false;
     if (filters.topics.length && !article.topics.some((topic) => filters.topics.includes(topic))) {

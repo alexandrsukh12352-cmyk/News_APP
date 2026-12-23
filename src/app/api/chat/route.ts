@@ -12,12 +12,17 @@ import { hashId } from "@/lib/text";
 import type { AgentMode, Complexity } from "@/lib/types";
 
 export async function GET(request: Request) {
-  const url = new URL(request.url);
-  const threadId = url.searchParams.get("thread") || "main";
-  return Response.json({
-    threads: listThreads(),
-    messages: listMessages(threadId),
-  });
+  try {
+    const url = new URL(request.url);
+    const threadId = url.searchParams.get("thread") || "main";
+    return Response.json({
+      threads: await listThreads(),
+      messages: await listMessages(threadId),
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Чат не загрузился";
+    return Response.json({ error: message, threads: [], messages: [] }, { status: 500 });
+  }
 }
 
 export async function POST(request: Request) {
@@ -37,7 +42,7 @@ export async function POST(request: Request) {
   }
 
   const now = new Date().toISOString();
-  addMessage(threadId, {
+  await addMessage(threadId, {
     id: hashId(`${threadId}-${now}-user-${message}`),
     role: "user",
     content: message,
@@ -47,7 +52,7 @@ export async function POST(request: Request) {
   try {
     const mode = body.mode || "chat";
     const context = await buildContext(mode, message);
-    const history = listMessages(threadId)
+    const history = (await listMessages(threadId))
       .slice(-8)
       .map((item) => ({ role: item.role, content: item.content }));
     const answer = await completeChat({
@@ -65,19 +70,19 @@ export async function POST(request: Request) {
 
     let finalAnswer = answer;
     if (mode === "plan") {
-      const child = createPlanThread(message, answer);
+      const child = await createPlanThread(message, answer);
       finalAnswer = `${answer}\n\nСоздан подчат: ${child.title}`;
     }
 
-    addMessage(threadId, {
+    await addMessage(threadId, {
       id: hashId(`${threadId}-${Date.now()}-assistant`),
       role: "assistant",
       content: finalAnswer,
       createdAt: new Date().toISOString(),
     });
     return Response.json({
-      threads: listThreads(),
-      messages: listMessages(threadId),
+      threads: await listThreads(),
+      messages: await listMessages(threadId),
     });
   } catch (error) {
     const text =
@@ -86,15 +91,15 @@ export async function POST(request: Request) {
         : error instanceof Error
           ? error.message
           : "Не удалось получить ответ";
-    addMessage(threadId, {
+    await addMessage(threadId, {
       id: hashId(`${threadId}-${Date.now()}-error`),
       role: "assistant",
       content: text,
       createdAt: new Date().toISOString(),
     });
     return Response.json({
-      threads: listThreads(),
-      messages: listMessages(threadId),
+      threads: await listThreads(),
+      messages: await listMessages(threadId),
       error: text,
     });
   }
@@ -108,7 +113,7 @@ function modeLabel(mode: AgentMode) {
 }
 
 async function buildContext(mode: AgentMode, message: string) {
-  const news = listArticles()
+  const news = (await listArticles())
     .slice(0, 18)
     .map(
       (article) =>
@@ -124,14 +129,16 @@ async function buildContext(mode: AgentMode, message: string) {
   }
   if (mode === "science") {
     const found = await searchScience(message);
-    return `Найденные материалы. Используй только их и укажи уровень:\n${found
-      .map((item) => `- [${item.level}] ${item.title}\n  ${item.url}\n  ${item.note}`)
-      .join("\n") || "Подходящих открытых материалов не найдено."}`;
+    return `Найденные материалы. Используй только их и укажи уровень:\n${
+      found
+        .map((item) => `- [${item.level}] ${item.title}\n  ${item.url}\n  ${item.note}`)
+        .join("\n") || "Подходящих открытых материалов не найдено."
+    }`;
   }
   return `Свежие материалы ленты:\n${news || "Лента пока пуста."}`;
 }
 
-function createPlanThread(message: string, plan: string) {
+async function createPlanThread(message: string, plan: string) {
   const thread = {
     id: `sub-${hashId(`${Date.now()}-${message}`)}`,
     parentId: "main",
@@ -139,8 +146,8 @@ function createPlanThread(message: string, plan: string) {
     mode: "chat" as const,
     createdAt: new Date().toISOString(),
   };
-  createThread(thread);
-  addMessage(thread.id, {
+  await createThread(thread);
+  await addMessage(thread.id, {
     id: hashId(`${thread.id}-plan`),
     role: "assistant",
     content: `Задача из основного чата.\n\n${plan}`,

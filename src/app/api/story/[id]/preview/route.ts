@@ -9,7 +9,7 @@ export async function POST(
   const blocked = refuseCrossSite(request);
   if (blocked) return blocked;
   const { id } = await context.params;
-  const articles = listArticles().filter(
+  const articles = (await listArticles()).filter(
     (article) => article.clusterId === id || article.id === id,
   );
   if (!articles.length) {
@@ -19,7 +19,7 @@ export async function POST(
   const description = lead.summaryRu || lead.summary || "Краткого описания в ленте нет.";
   let retelling = "";
   let needsKey = false;
-  if (!secretKey()) {
+  if (!(await secretKey())) {
     needsKey = true;
     retelling =
       "Пересказ появится после того, как в настройках будет указан ключ API. Пока показано описание из ленты.";

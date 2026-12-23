@@ -30,6 +30,7 @@ function startStandalone() {
       PORT,
       HOSTNAME: "127.0.0.1",
       NEWS_DATA_DIR: path.join(app.getPath("userData"), "data"),
+      NEWS_DESKTOP: "1",
       ELECTRON_RUN_AS_NODE: "1",
     },
     stdio: "inherit",
