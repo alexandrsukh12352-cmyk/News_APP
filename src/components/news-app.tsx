@@ -1490,7 +1490,11 @@ function filterProfile(filters: FeedFilters) {
     science: news && !filters.mode,
     countries: news && filters.mode !== "laws",
     interests: interests,
-    subs: interests && !platforms && filters.interests?.length === 1,
+    subs:
+      interests &&
+      !platforms &&
+      filters.interests?.length === 1 &&
+      Boolean(INTERESTS.find((item) => item.id === filters.interests?.[0])?.subs.length),
     sources: view === "feed" || view === "bookmarks" || view === "digest",
     unread: view !== "watch",
     multi: (news && !platforms) || view === "digest",
