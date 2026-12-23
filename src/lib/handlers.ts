@@ -28,6 +28,9 @@ import type {
   Complexity,
   Country,
   FeedFilters,
+  FeedShelf,
+  InterestId,
+  InterestSub,
   Recency,
   ScienceTag,
   SourceDef,
@@ -60,7 +63,11 @@ export async function handleApi(request: Request): Promise<Response> {
 
 async function feed(url: URL) {
   try {
-    if ((await listArticles()).length === 0) {
+    const articles = await listArticles();
+    const interestIds = new Set(
+      (await listSources()).filter((source) => source.shelf === "interest").map((source) => source.id),
+    );
+    if (articles.length === 0 || (url.searchParams.get("shelf") === "interests" && !articles.some((article) => interestIds.has(article.sourceId)))) {
       await refreshFeeds();
     }
     const filters: FeedFilters = {
@@ -75,6 +82,9 @@ async function feed(url: URL) {
       multiOnly: url.searchParams.get("multi") === "1",
       attentionOnly: url.searchParams.get("attention") === "1",
       mode: (url.searchParams.get("mode") as FeedFilters["mode"]) || null,
+      shelf: (url.searchParams.get("shelf") as FeedShelf) === "interests" ? "interests" : "news",
+      interests: split<InterestId>(url.searchParams.get("interests")),
+      interestSubs: split<InterestSub>(url.searchParams.get("subs")),
       query: url.searchParams.get("q") || undefined,
       sort: url.searchParams.get("sort") === "important" ? "important" : "fresh",
     };
@@ -197,6 +207,8 @@ async function settingsPost(request: Request) {
       }
     }
     if (body.addSource?.name && body.addSource.feedUrl) {
+      const customCount = (await listSources()).filter((source) => !source.builtin).length;
+      if (customCount >= 24) throw new Error("Своих источников уже достаточно");
       await assertPublicUrl(body.addSource.feedUrl);
       const source: SourceDef = {
         id: `custom-${hashId(body.addSource.feedUrl)}`,
@@ -222,7 +234,8 @@ async function settingsPost(request: Request) {
       message.includes("https") ||
       message.includes("недоступен") ||
       message.includes("Некорректный") ||
-      message.includes("Разрешены");
+      message.includes("Разрешены") ||
+      message.includes("достаточно");
     return Response.json({ error: message }, { status: invalid ? 400 : 500 });
   }
 }

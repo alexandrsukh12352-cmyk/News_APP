@@ -1,11 +1,27 @@
+function bareHost(host: string): string {
+  const lower = host.toLowerCase();
+  if (lower.startsWith("[") && lower.endsWith("]")) return lower.slice(1, -1);
+  return lower;
+}
+
 function isPrivateHost(host: string): boolean {
-  if (host === "localhost" || host.endsWith(".local") || host === "127.0.0.1" || host === "::1") {
-    return true;
+  const bare = bareHost(host);
+  if (bare === "localhost" || bare.endsWith(".local") || bare.endsWith(".localhost")) return true;
+  if (bare === "::1" || bare === "::") return true;
+  if (bare.includes(":")) {
+    const first = Number.parseInt(bare.split(":")[0] || "0", 16);
+    if ((first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80) return true;
+    const mapped = bare.match(/^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/);
+    if (mapped) return isPrivateHost(mapped[1]);
+    return false;
   }
-  if (host.startsWith("10.") || host.startsWith("192.168.") || host.startsWith("169.254.")) return true;
-  const parts = host.split(".").map(Number);
-  if (parts.length === 4 && parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) return true;
-  if (host.startsWith("fc") || host.startsWith("fd") || host.startsWith("fe80")) return true;
+  const parts = bare.split(".").map(Number);
+  if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part))) return false;
+  const [a, b] = parts;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
   return false;
 }
 

@@ -143,17 +143,33 @@ export async function fetchText(
   raw: string,
   options?: { timeoutMs?: number; maxBytes?: number; accept?: string },
 ): Promise<{ url: string; text: string; contentType: string; status: number }> {
-  const start = await assertPublicUrl(raw);
-  const response = await outboundFetch(start.toString(), {
-    redirect: "follow",
-    timeoutMs: options?.timeoutMs ?? 18000,
-    headers: {
-      "user-agent": "Mozilla/5.0 (compatible; NewsDesk/1.0; personal news reader)",
-      accept: options?.accept ?? "application/rss+xml, application/xml, text/xml, text/html, */*",
-    },
-  });
-  const finalUrl = response.url || start.toString();
-  await assertPublicUrl(finalUrl);
+  let current = raw;
+  let response: Response | null = null;
+  let finalUrl = raw;
+  for (let hop = 0; hop < 5; hop += 1) {
+    const start = await assertPublicUrl(current);
+    response = await outboundFetch(start.toString(), {
+      redirect: "manual",
+      timeoutMs: options?.timeoutMs ?? 18000,
+      headers: {
+        "user-agent": "Mozilla/5.0 (compatible; NewsDesk/1.0; personal news reader)",
+        accept: options?.accept ?? "application/rss+xml, application/xml, text/xml, text/html, */*",
+      },
+    });
+    finalUrl = response.url || start.toString();
+    if (response.status >= 300 && response.status < 400) {
+      const location = response.headers.get("location");
+      if (!location) throw new Error("Переход по адресу недоступен");
+      current = new URL(location, start).toString();
+      continue;
+    }
+    await assertPublicUrl(finalUrl);
+    break;
+  }
+  if (!response) throw new Error("Не удалось открыть адрес");
+  if (response.status >= 300 && response.status < 400) {
+    throw new Error("Слишком много переходов по адресу");
+  }
   const bytes = new Uint8Array(await response.arrayBuffer());
   const max = options?.maxBytes ?? 1_500_000;
   const sliced = new TextDecoder().decode(bytes.subarray(0, max));

@@ -38,7 +38,38 @@ export type ProviderId =
   | "google"
   | "xai"
   | "openrouter"
+  | "deepseek"
   | "custom";
+
+export type FeedShelf = "news" | "interests";
+
+export type InterestId =
+  | "music"
+  | "books"
+  | "series"
+  | "thought"
+  | "person"
+  | "study"
+  | "past";
+
+export type InterestSub =
+  | "underground"
+  | "trends"
+  | "reading"
+  | "art"
+  | "shows"
+  | "justice"
+  | "vices"
+  | "evolution"
+  | "biology"
+  | "brain"
+  | "personality"
+  | "society"
+  | "sql"
+  | "stats"
+  | "english"
+  | "daily"
+  | "homeland";
 
 export type AgentMode = "chat" | "deep" | "science" | "plan";
 
@@ -52,6 +83,8 @@ export interface SourceDef {
   homepage: string;
   language: "ru" | "en" | "mixed";
   kind: "news" | "economy" | "science" | "agency";
+  shelf?: "news" | "interest";
+  interests?: InterestId[];
   enabled: boolean;
   builtin: boolean;
   note?: string;
@@ -94,6 +127,7 @@ export interface ClusterCard {
   articleIds: string[];
   topics: Topic[];
   tags: ScienceTag[];
+  interests: InterestId[];
   countries: Country[];
   modes: string[];
   attention: boolean;
@@ -116,6 +150,9 @@ export interface FeedFilters {
   multiOnly: boolean;
   attentionOnly: boolean;
   mode?: "ukraine" | "laws" | null;
+  shelf?: FeedShelf;
+  interests?: InterestId[];
+  interestSubs?: InterestSub[];
   query?: string;
   sort?: "fresh" | "important";
 }

@@ -360,6 +360,23 @@ body:has(.desktop-titlebar) nextjs-portal {
   background-position: center;
 }
 
+.card-photo.is-blank {
+  display: flex;
+  align-items: flex-start;
+  padding: 42px 14px 0;
+}
+
+.card-fallback {
+  color: rgba(70, 52, 38, 0.72);
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.sub-row {
+  padding-top: 0;
+}
+
 .card-viewed {
   position: absolute;
   top: 8px;
@@ -718,7 +735,21 @@ body:has(.desktop-titlebar) nextjs-portal {
   }
 
   .card-grid {
-    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+
+  .news-card {
+    height: 320px;
+  }
+
+  .card-title h2 {
+    font-size: 18px;
+    -webkit-line-clamp: 3;
+  }
+
+  .card-statuses {
+    bottom: 118px;
   }
 
   .chat-head,

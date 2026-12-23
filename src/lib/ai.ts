@@ -19,6 +19,7 @@ function endpoint(provider: ProviderId, baseUrl: string): string {
   if (provider === "openrouter") return "https://openrouter.ai/api/v1";
   if (provider === "google") return "https://generativelanguage.googleapis.com/v1beta/openai";
   if (provider === "anthropic") return "https://api.anthropic.com/v1";
+  if (provider === "deepseek") return "https://api.deepseek.com";
   return "https://api.openai.com/v1";
 }
 
@@ -34,6 +35,7 @@ function modelFor(provider: ProviderId, model: string): string {
   if (provider === "xai" && model.startsWith("gpt-")) return "grok-3-mini";
   if (provider === "anthropic" && model.startsWith("gpt-")) return "claude-sonnet-4-5";
   if (provider === "google" && model.startsWith("gpt-")) return "gemini-2.5-flash";
+  if (provider === "deepseek" && (model.startsWith("gpt-") || !model.trim())) return "deepseek-chat";
   return model;
 }
 

@@ -30,6 +30,24 @@ async function seed() {
         JSON.stringify(source),
       ]);
     }
+  } else {
+    const rows = await sql<{ id: string; json: string }>("select id, json from sources");
+    const existing = new Map(rows.map((row) => [row.id, JSON.parse(row.json) as SourceDef]));
+    for (const source of DEFAULT_SOURCES) {
+      const current = existing.get(source.id);
+      if (!current) {
+        await sql("insert into sources (id, json) values ($1, $2) on conflict (id) do nothing", [
+          source.id,
+          JSON.stringify(source),
+        ]);
+        continue;
+      }
+      if (!current.builtin) continue;
+      await sql("update sources set json = $2 where id = $1", [
+        source.id,
+        JSON.stringify({ ...source, enabled: current.enabled }),
+      ]);
+    }
   }
   const defaults: Record<string, string> = {
     provider: "openai",

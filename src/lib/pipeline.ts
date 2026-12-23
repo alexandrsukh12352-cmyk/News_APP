@@ -1,5 +1,7 @@
+import { fetchArticleImage } from "./article";
 import { classify } from "./classify";
 import { clusterArticles } from "./cluster";
+import { classifyInterests } from "./interests";
 import {
   getArticle,
   listArticles,
@@ -13,7 +15,7 @@ import { loadFeed } from "./rss";
 import { detectLanguage, hashId } from "./text";
 import { translateToRussian } from "./ai";
 import { hiddenIds, learnHiddenEnabled, looksMuted, muteTags, muteTokens } from "./taste";
-import type { ArticleRecord, ClusterCard, FeedFilters } from "./types";
+import type { ArticleRecord, ClusterCard, FeedFilters, InterestId, SourceDef } from "./types";
 
 let refreshing: Promise<RefreshResult> | null = null;
 
@@ -108,8 +110,23 @@ async function runRefresh(): Promise<RefreshResult> {
   const clustered = clusterArticles(await listArticles());
   for (const article of clustered) await upsertArticle(article);
 
+  await fillMissingImages(90);
+
   const translation = await translatePending(24);
   return { added, sources: report, translated: translation.translated, translationError: translation.error };
+}
+
+async function fillMissingImages(limit: number) {
+  const missing = (await listArticles())
+    .filter((article) => !safeImageUrl(article.imageUrl))
+    .sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime())
+    .slice(0, limit);
+  await mapLimit(missing, 3, async (article) => {
+    const imageUrl = await fetchArticleImage(article.url);
+    if (!imageUrl) return;
+    article.imageUrl = imageUrl;
+    await upsertArticle(article);
+  });
 }
 
 async function mapLimit<T, R>(items: T[], limit: number, worker: (item: T) => Promise<R>): Promise<R[]> {
@@ -197,24 +214,51 @@ function inRecency(iso: string, filters: FeedFilters): boolean {
   return true;
 }
 
+function sourceShelf(source: SourceDef | undefined): "news" | "interest" {
+  return source?.shelf === "interest" ? "interest" : "news";
+}
+
 export async function buildCards(filters: FeedFilters): Promise<ClusterCard[]> {
+  const sourceMap = new Map((await listSources()).map((source) => [source.id, source]));
+  const shelf = filters.shelf === "interests" ? "interests" : "news";
   const articles = (await listArticles()).filter((article) => {
     if (!inRecency(article.publishedAt, filters)) return false;
     if (filters.sources.length && !filters.sources.includes(article.sourceId)) return false;
-    if (filters.topics.length && !article.topics.some((topic) => filters.topics.includes(topic))) {
+    const source = sourceMap.get(article.sourceId);
+    const title = article.titleRu || article.title;
+    const text = `${title} ${article.summaryRu || article.summary}`;
+    const interestMarks = classifyInterests(title, source?.interests || []);
+    if (shelf === "news" && sourceShelf(source) === "interest") return false;
+    if (shelf === "interests") {
+      if (!interestMarks.interests.length) return false;
+      if (
+        filters.interests?.length &&
+        !interestMarks.interests.some((item) => filters.interests?.includes(item))
+      ) {
+        return false;
+      }
+      if (
+        filters.interestSubs?.length &&
+        !interestMarks.subs.some((item) => filters.interestSubs?.includes(item))
+      ) {
+        return false;
+      }
+    }
+    if (shelf === "news" && filters.topics.length && !article.topics.some((topic) => filters.topics.includes(topic))) {
       return false;
     }
-    const marks = classify(`${article.titleRu || article.title} ${article.summaryRu || article.summary}`);
-    if (filters.tags.length && !marks.tags.some((tag) => filters.tags.includes(tag))) {
+    const marks = classify(text);
+    if (shelf === "news" && filters.tags.length && !marks.tags.some((tag) => filters.tags.includes(tag))) {
       return false;
     }
     if (
+      shelf === "news" &&
       filters.countries.length &&
       !article.countries.some((country) => filters.countries.includes(country))
     ) {
       return false;
     }
-    if (filters.mode && !marks.modes.includes(filters.mode)) return false;
+    if (shelf === "news" && filters.mode && !marks.modes.includes(filters.mode)) return false;
     if (filters.query) {
       const hay = `${article.title} ${article.titleRu || ""} ${article.summary}`.toLowerCase();
       if (!hay.includes(filters.query.toLowerCase())) return false;
@@ -246,6 +290,14 @@ export async function buildCards(filters: FeedFilters): Promise<ClusterCard[]> {
     if (filters.multiOnly && !multiSource) continue;
     if (filters.attentionOnly && !members.some((item) => item.attention)) continue;
     const leadText = `${lead.titleRu || lead.title} ${lead.summaryRu || lead.summary}`;
+    const interests = [
+      ...new Set(
+        members.flatMap((item) => {
+          const itemSource = sourceMap.get(item.sourceId);
+          return classifyInterests(item.titleRu || item.title, itemSource?.interests || []).interests;
+        }),
+      ),
+    ] as InterestId[];
     const tagRank = ["theory", "ai", "space", "medicine", "physics", "biology", "industry", "engineering"];
     const tags = [
       ...new Set(
@@ -269,6 +321,7 @@ export async function buildCards(filters: FeedFilters): Promise<ClusterCard[]> {
       articleIds: members.map((item) => item.id),
       topics: [...new Set(members.flatMap((item) => item.topics))],
       tags,
+      interests,
       countries: [...new Set(members.flatMap((item) => item.countries))],
       modes: [...new Set(members.flatMap((item) => item.modes))],
       attention: members.some((item) => item.attention),

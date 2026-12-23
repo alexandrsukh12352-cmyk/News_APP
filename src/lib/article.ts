@@ -1,5 +1,45 @@
+import { safeImageUrl } from "./image-url";
 import { fetchText } from "./net";
 import { clip, stripHtml } from "./text";
+
+function absoluteUrl(raw: string, base: string): string | null {
+  try {
+    return new URL(raw, base).toString();
+  } catch {
+    return null;
+  }
+}
+
+export function imageFromHtml(html: string, pageUrl: string): string | null {
+  const patterns = [
+    /<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i,
+    /<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i,
+    /<meta[^>]+name=["']twitter:image["'][^>]+content=["']([^"']+)["']/i,
+    /<meta[^>]+content=["']([^"']+)["'][^>]+name=["']twitter:image["']/i,
+    /<link[^>]+rel=["']image_src["'][^>]+href=["']([^"']+)["']/i,
+  ];
+  for (const pattern of patterns) {
+    const match = html.match(pattern);
+    const resolved = match?.[1] ? absoluteUrl(match[1].replace(/&amp;/g, "&"), pageUrl) : null;
+    const safe = safeImageUrl(resolved);
+    if (safe) return safe;
+  }
+  return null;
+}
+
+export async function fetchArticleImage(url: string): Promise<string | null> {
+  try {
+    const result = await fetchText(url, {
+      timeoutMs: 10000,
+      maxBytes: 250_000,
+      accept: "text/html,application/xhtml+xml",
+    });
+    if (result.status >= 400) return null;
+    return imageFromHtml(result.text, result.url);
+  } catch {
+    return null;
+  }
+}
 
 function fromJsonLd(html: string): string | null {
   const blocks = [...html.matchAll(/<script[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi)];

@@ -9,6 +9,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { TAG_FILTER_LABELS, TAG_LABELS } from "@/lib/classify";
+import { INTEREST_LABELS, INTERESTS } from "@/lib/interests";
 import { DesktopChrome } from "@/components/desktop-chrome";
 import { safeImageUrl } from "@/lib/image-url";
 import { Button } from "@/components/ui/button";
@@ -25,6 +26,7 @@ import type {
   Complexity,
   Country,
   FeedFilters,
+  InterestSub,
   PublicSettings,
   Recency,
   ScienceTag,
@@ -68,6 +70,9 @@ const EMPTY_FILTERS: FeedFilters = {
   multiOnly: false,
   attentionOnly: false,
   mode: null,
+  shelf: "news",
+  interests: [],
+  interestSubs: [],
   sort: "fresh",
 };
 
@@ -242,6 +247,9 @@ export function NewsApp() {
     if (filters.multiOnly) params.set("multi", "1");
     if (filters.attentionOnly) params.set("attention", "1");
     if (filters.mode) params.set("mode", filters.mode);
+    if (filters.shelf === "interests") params.set("shelf", "interests");
+    if (filters.interests?.length) params.set("interests", filters.interests.join(","));
+    if (filters.interestSubs?.length) params.set("subs", filters.interestSubs.join(","));
     if (filters.sort) params.set("sort", filters.sort);
     return params.toString();
   }, [filters]);
@@ -507,32 +515,111 @@ export function NewsApp() {
       <div className={tab === "feed" ? "feed-pane" : "feed-pane is-hidden"}>
       <div className="quick-row">
         <button
-          className={!filters.mode ? "chip active" : "chip"}
-          onClick={() => setFilters((current) => ({ ...current, mode: null }))}
+          className={filters.shelf !== "interests" ? "chip active" : "chip"}
+          onClick={() =>
+            setFilters((current) => ({
+              ...current,
+              shelf: "news",
+              interests: [],
+              interestSubs: [],
+              recency: current.shelf === "interests" ? "today" : current.recency,
+            }))
+          }
         >
-          Все
+          Новости
         </button>
         <button
-          className={filters.mode === "ukraine" ? "chip active" : "chip"}
-          onClick={() => setFilters((current) => ({ ...current, mode: "ukraine" }))}
+          className={filters.shelf === "interests" ? "chip active" : "chip"}
+          onClick={() =>
+            setFilters((current) => ({
+              ...current,
+              shelf: "interests",
+              mode: null,
+              topics: [],
+              tags: [],
+              recency: current.shelf === "interests" ? current.recency : "week",
+            }))
+          }
         >
-          Война на Украине
+          Интересы
         </button>
-        <button
-          className={filters.mode === "laws" ? "chip active" : "chip"}
-          onClick={() => setFilters((current) => ({ ...current, mode: "laws" }))}
-        >
-          Законы РФ
-        </button>
+        {filters.shelf === "interests" ? (
+          <>
+            <button
+              className={!filters.interests?.length ? "chip active" : "chip"}
+              onClick={() => setFilters((current) => ({ ...current, interests: [], interestSubs: [] }))}
+            >
+              Все
+            </button>
+            {INTERESTS.map((item) => (
+              <button
+                key={item.id}
+                className={filters.interests?.includes(item.id) ? "chip active" : "chip"}
+                onClick={() =>
+                  setFilters((current) => ({
+                    ...current,
+                    interests: toggle(current.interests || [], item.id),
+                    interestSubs: [],
+                  }))
+                }
+              >
+                {item.label}
+              </button>
+            ))}
+          </>
+        ) : (
+          <>
+            <button
+              className={!filters.mode ? "chip active" : "chip"}
+              onClick={() => setFilters((current) => ({ ...current, mode: null }))}
+            >
+              Все
+            </button>
+            <button
+              className={filters.mode === "ukraine" ? "chip active" : "chip"}
+              onClick={() => setFilters((current) => ({ ...current, mode: "ukraine" }))}
+            >
+              Война на Украине
+            </button>
+            <button
+              className={filters.mode === "laws" ? "chip active" : "chip"}
+              onClick={() => setFilters((current) => ({ ...current, mode: "laws" }))}
+            >
+              Законы РФ
+            </button>
+          </>
+        )}
         {status ? <span className="status-line">{status}</span> : null}
       </div>
+      {filters.shelf === "interests" && filters.interests?.length === 1 ? (
+        <div className="quick-row sub-row">
+          {INTERESTS.find((item) => item.id === filters.interests?.[0])?.subs.map((sub) => (
+            <button
+              key={sub.id}
+              className={filters.interestSubs?.includes(sub.id) ? "chip active" : "chip"}
+              onClick={() =>
+                setFilters((current) => ({
+                  ...current,
+                  interestSubs: toggle(current.interestSubs || [], sub.id as InterestSub),
+                }))
+              }
+            >
+              {sub.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
 
       <div className="feed-wrap">
         <div className="feed" id="news-feed" ref={feedRef}>
           {loading ? <p className="empty">Собираю свежие материалы…</p> : null}
           {error ? <p className="empty error">{error}</p> : null}
           {!loading && !error && cards.length === 0 ? (
-            <p className="empty">По этим фильтрам новостей нет. Смените период или обновите ленту.</p>
+            <p className="empty">
+              {filters.shelf === "interests"
+                ? "По этим интересам пока пусто. Обновите ленту или смените период."
+                : "По этим фильтрам новостей нет. Смените период или обновите ленту."}
+            </p>
           ) : null}
           <div className="card-grid">
             {cards.map((card) => (
@@ -546,13 +633,17 @@ export function NewsApp() {
                 }}
               >
                 <div
-                  className="card-photo"
+                  className={safeImageUrl(card.imageUrl) ? "card-photo" : "card-photo is-blank"}
                   style={
                     safeImageUrl(card.imageUrl)
                       ? { backgroundImage: `url("${safeImageUrl(card.imageUrl)}")` }
                       : undefined
                   }
-                />
+                >
+                  {safeImageUrl(card.imageUrl) ? null : (
+                    <span className="card-fallback">{card.sources[0]?.name || "Сводка"}</span>
+                  )}
+                </div>
                 {card.viewed ? (
                   <span className="card-viewed" aria-label="Просмотрено">
                     <Eye size={14} />
@@ -582,7 +673,11 @@ export function NewsApp() {
                 </div>
                 <div className="card-title">
                   <h2>{card.title}</h2>
-                  {card.tags?.length ? (
+                  {filters.shelf === "interests" && card.interests?.length ? (
+                    <p className="card-tags">
+                      {card.interests.slice(0, 2).map((tag) => INTEREST_LABELS[tag]).join(" · ")}
+                    </p>
+                  ) : card.tags?.length ? (
                     <p className="card-tags">
                       {card.tags.slice(0, 2).map((tag) => `#${TAG_LABELS[tag]}`).join(" ")}
                     </p>
@@ -968,12 +1063,20 @@ function SettingsPanel({
       <div className={embedded ? "settings-card embedded" : "settings-card"}>
         <h2>Настройки</h2>
         <Label>Провайдер</Label>
-        <select value={provider} onChange={(event) => setProvider(event.target.value as PublicSettings["provider"])}>
+        <select
+          value={provider}
+          onChange={(event) => {
+            const next = event.target.value as PublicSettings["provider"];
+            setProvider(next);
+            if (next === "deepseek" && model.startsWith("gpt-")) setModel("deepseek-chat");
+          }}
+        >
           <option value="openai">OpenAI</option>
           <option value="anthropic">Anthropic</option>
           <option value="google">Google</option>
           <option value="xai">xAI</option>
           <option value="openrouter">OpenRouter</option>
+          <option value="deepseek">DeepSeek</option>
           <option value="custom">Свой адрес, совместимый с OpenAI</option>
         </select>
         <Label>Адрес API, если нужен свой</Label>
