@@ -1,6 +1,6 @@
 import { fetchArticleBody } from "./article";
 import { completeChat, MissingKeyError, PROJECT_SYSTEM, translateToRussian } from "./ai";
-import { collapseBySource, differenceNotes } from "./cluster";
+import { bodyFitsTitle, collapseBySource, differenceNotes } from "./cluster";
 import {
   addMessage,
   createThread,
@@ -391,10 +391,14 @@ async function storyGet(id: string) {
     if (dirty) {
       article.bodyRu = null;
     }
-    if (dirty) {
+    if (article.body && !bodyFitsTitle(article, article.body)) {
+      article.body = null;
+      article.bodyRu = null;
+    }
+    if (dirty || !article.body) {
       const fetched = await fetchArticleBody(article.url);
       article.fetchedBody = true;
-      if (fetched.body) article.body = fetched.body;
+      if (fetched.body && bodyFitsTitle(article, fetched.body)) article.body = fetched.body;
       if (fetched.finalUrl.startsWith("http")) article.url = fetched.finalUrl;
       await upsertArticle(article);
     }

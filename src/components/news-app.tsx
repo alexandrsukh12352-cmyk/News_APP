@@ -391,6 +391,8 @@ export function NewsApp() {
     }
     setCards((current) => current.filter((item) => item.id !== card.id));
     setStatus("Новость скрыта. Похожие можно снова показать в настройках.");
+    const settingsResponse = await fetch("/api/settings");
+    if (settingsResponse.ok) setSettings(await readJson<PublicSettings>(settingsResponse));
   }
 
   async function openPreview(card: ClusterCard) {
@@ -627,7 +629,16 @@ export function NewsApp() {
         <button className={tab === "chat" ? "tab active" : "tab"} onClick={() => setTab("chat")}>
           Чат ИИ
         </button>
-        <button className={tab === "settings" ? "tab active" : "tab"} onClick={() => setTab("settings")}>
+        <button
+          className={tab === "settings" ? "tab active" : "tab"}
+          onClick={() => {
+            setTab("settings");
+            void fetch("/api/settings")
+              .then((response) => readJson<PublicSettings>(response))
+              .then((data) => setSettings(data))
+              .catch(() => undefined);
+          }}
+        >
           Настройки
         </button>
       </nav>
@@ -636,6 +647,7 @@ export function NewsApp() {
         <div className="overlay">
           <button className="overlay-dim" aria-label="Закрыть фильтр" onClick={() => setFilterOpen(false)} />
           <aside className="filter-panel">
+            <div className="filter-scroll">
             <h2>Фильтр</h2>
             <section>
               <h3>Актуальность</h3>
@@ -757,6 +769,7 @@ export function NewsApp() {
               />
               Только новости из нескольких изданий
             </label>
+            </div>
             <div className="filter-actions">
               <Button variant="outline" className="round-btn" onClick={() => setFilterOpen(false)}>
                 Назад
@@ -892,7 +905,8 @@ function SettingsPanel({
   const [refreshMinutes, setRefreshMinutes] = useState(settings.refreshMinutes);
   const [attentionEnabled, setAttentionEnabled] = useState(settings.attentionEnabled);
   const [learnHidden, setLearnHidden] = useState(settings.learnHidden);
-  const [hidden, setHidden] = useState(settings.hidden);
+  const [saved, setSaved] = useState(false);
+  const hidden = settings.hidden || [];
   const [sources, setSources] = useState(settings.sources);
   const [newName, setNewName] = useState("");
   const [newUrl, setNewUrl] = useState("");
@@ -921,7 +935,7 @@ function SettingsPanel({
       return;
     }
     onSaved(data);
-    setHidden(data.hidden || []);
+    setSaved(true);
   }
 
   async function restoreHidden(id: string) {
@@ -935,7 +949,6 @@ function SettingsPanel({
       setError(data.error || "Не удалось вернуть новость");
       return;
     }
-    setHidden(data.hidden || []);
     onSaved(data);
   }
 
@@ -1037,6 +1050,7 @@ function SettingsPanel({
           </Button>
         </div>
         {error ? <p className="error">{error}</p> : null}
+        {saved ? <p className="muted">Сохранено</p> : null}
         <div className="filter-actions">
           {embedded ? null : (
             <Button variant="outline" className="round-btn" onClick={onClose}>

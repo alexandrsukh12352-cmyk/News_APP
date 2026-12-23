@@ -492,14 +492,22 @@ body:has(.desktop-titlebar) nextjs-portal {
 
 .filter-panel {
   position: relative;
+  display: flex;
+  flex-direction: column;
   margin-left: auto;
   width: min(50vw, 560px);
   height: 100%;
-  overflow: auto;
-  padding: 22px 20px 108px;
+  overflow: hidden;
+  padding: 22px 20px 16px;
   background: rgba(120, 116, 112, 0.38);
   border-left: 1px solid rgba(255, 255, 255, 0.35);
   color: #2f2a26;
+}
+
+.filter-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
 }
 
 .filter-panel h2,
@@ -526,9 +534,9 @@ body:has(.desktop-titlebar) nextjs-portal {
 }
 
 .filter-actions {
-  position: sticky;
-  bottom: 0;
-  margin-top: 22px;
+  position: static;
+  flex: none;
+  margin-top: 12px;
   padding: 12px;
   border-radius: 18px;
   background: rgba(255, 252, 248, 0.92);

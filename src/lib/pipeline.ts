@@ -57,7 +57,7 @@ async function runRefresh(): Promise<RefreshResult> {
       if (!entry.items) throw entry.error;
       const items = entry.items;
       let count = 0;
-      for (const item of items.slice(0, 40)) {
+      for (const item of items.slice(0, 80)) {
         const id = hashId(`${source.id}|${item.url}`);
         const previous = existing.get(id) ?? (await getArticle(id));
         const language = detectLanguage(`${item.title} ${item.summary}`);
