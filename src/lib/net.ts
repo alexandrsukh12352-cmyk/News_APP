@@ -1,21 +1,52 @@
 const BLOCKED_HOSTS = new Set(["localhost", "metadata.google.internal"]);
 
-function isPrivateIp(ip: string): boolean {
-  if (ip === "127.0.0.1" || ip === "::1" || ip === "0.0.0.0") return true;
-  if (ip.startsWith("10.") || ip.startsWith("192.168.") || ip.startsWith("169.254.")) {
-    return true;
-  }
+function bareHost(host: string): string {
+  const lower = host.toLowerCase();
+  if (lower.startsWith("[") && lower.endsWith("]")) return lower.slice(1, -1);
+  return lower;
+}
+
+function mappedIpv4(ip: string): string | null {
+  const dotted = ip.match(/^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/);
+  if (dotted) return dotted[1];
+  const hex = ip.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  if (!hex) return null;
+  const hi = Number.parseInt(hex[1], 16);
+  const lo = Number.parseInt(hex[2], 16);
+  return `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
+}
+
+function isPrivateIpv4(ip: string): boolean {
   const parts = ip.split(".").map(Number);
-  if (parts.length === 4 && parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) {
-    return true;
+  if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) {
+    return false;
   }
-  if (ip.startsWith("fc") || ip.startsWith("fd") || ip.startsWith("fe80")) return true;
+  const [a, b] = parts;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  return false;
+}
+
+function isPrivateIp(raw: string): boolean {
+  const ip = bareHost(raw);
+  const mapped = mappedIpv4(ip);
+  if (mapped) return isPrivateIpv4(mapped);
+  if (ip.includes(".")) return isPrivateIpv4(ip);
+  if (ip === "::" || ip === "::1") return true;
+  const first = Number.parseInt(ip.split(":")[0] || "0", 16);
+  if (!Number.isFinite(first)) return false;
+  if ((first & 0xfe00) === 0xfc00) return true;
+  if ((first & 0xffc0) === 0xfe80) return true;
   return false;
 }
 
 function ipVersion(host: string): number {
-  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return 4;
-  if (host.includes(":")) return 6;
+  const bare = bareHost(host);
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(bare)) return 4;
+  if (bare.includes(":")) return 6;
   return 0;
 }
 
@@ -91,8 +122,8 @@ export async function assertPublicUrl(raw: string): Promise<URL> {
   if (url.protocol !== "https:" && url.protocol !== "http:") {
     throw new Error("Разрешены только http и https");
   }
-  const host = url.hostname.toLowerCase();
-  if (BLOCKED_HOSTS.has(host) || host.endsWith(".local")) {
+  const host = bareHost(url.hostname);
+  if (BLOCKED_HOSTS.has(host) || host.endsWith(".local") || host.endsWith(".localhost")) {
     throw new Error("Этот адрес недоступен");
   }
   if (ipVersion(host)) {
