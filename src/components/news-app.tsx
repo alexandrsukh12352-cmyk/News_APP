@@ -5,6 +5,7 @@ import {
   Eye,
   Flame,
   RefreshCw,
+  Settings,
   SlidersHorizontal,
   Sparkles,
 } from "lucide-react";
@@ -225,7 +226,8 @@ export function NewsApp() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [filterOpen, setFilterOpen] = useState(false);
-  const [tab, setTab] = useState<"feed" | "chat" | "settings">("feed");
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [tab, setTab] = useState<"feed" | "chat">("feed");
   const [settings, setSettings] = useState<PublicSettings | null>(null);
   const [preview, setPreview] = useState<{
     title: string;
@@ -294,7 +296,7 @@ export function NewsApp() {
           setLoading(false);
         });
       } else if (!data.hasKey && (data.pendingTranslation || 0) > 0) {
-        setStatus("Иностранные материалы пока без перевода: укажите ключ API во вкладке «Настройки».");
+        setStatus("Иностранные материалы пока без перевода: укажите ключ API в настройках.");
       }
     } catch (err) {
       setCards([]);
@@ -345,7 +347,7 @@ export function NewsApp() {
               if (!cancelled) setLoading(false);
             });
           } else if (!data.hasKey && (data.pendingTranslation || 0) > 0) {
-            setStatus("Иностранные материалы пока без перевода: укажите ключ API во вкладке «Настройки».");
+            setStatus("Иностранные материалы пока без перевода: укажите ключ API в настройках.");
           }
         }
       })
@@ -547,6 +549,19 @@ export function NewsApp() {
     <div className="news-shell">
       <DesktopChrome />
       <header className="topbar">
+        <button
+          className="icon-btn"
+          onClick={() => {
+            setSettingsOpen(true);
+            void fetch("/api/settings")
+              .then((response) => readJson<PublicSettings>(response))
+              .then((data) => setSettings(data))
+              .catch(() => undefined);
+          }}
+          aria-label="Настройки"
+        >
+          <Settings size={18} />
+        </button>
         <button className="icon-btn" onClick={() => void runAiButton()} aria-label="Действие ИИ">
           <Sparkles size={18} />
         </button>
@@ -559,14 +574,15 @@ export function NewsApp() {
             <RefreshCw size={18} />
           </button>
           <button
-            className="icon-btn"
+            className="filter-btn"
             onClick={() => {
               setDraft(filters);
               setFilterOpen(true);
             }}
-            aria-label="Фильтр"
           >
-            <SlidersHorizontal size={18} />
+            <SlidersHorizontal size={16} />
+            Фильтр
+            {activeFilterCount(filters) ? <span>{activeFilterCount(filters)}</span> : null}
           </button>
         </div>
       </header>
@@ -778,17 +794,19 @@ export function NewsApp() {
         <ChatDock hasKey={Boolean(settings?.hasKey)} model={settings?.model || ""} />
       ) : null}
 
-      {tab === "settings" && settings ? (
+      {settingsOpen && settings ? (
         <SettingsPanel
           settings={settings}
-          embedded
-          onClose={() => setTab("feed")}
+          onClose={() => setSettingsOpen(false)}
           onSaved={(next) => setSettings(next)}
         />
       ) : null}
 
-      {tab === "settings" && !settings ? (
-        <p className="empty">Загружаю настройки…</p>
+      {settingsOpen && !settings ? (
+        <div className="overlay center">
+          <button className="overlay-dim" aria-label="Закрыть настройки" onClick={() => setSettingsOpen(false)} />
+          <p className="empty">Загружаю настройки…</p>
+        </div>
       ) : null}
 
       <nav className="tabbar" aria-label="Разделы">
@@ -803,18 +821,6 @@ export function NewsApp() {
         </button>
         <button className={tab === "chat" ? "tab active" : "tab"} onClick={() => setTab("chat")}>
           Чат ИИ
-        </button>
-        <button
-          className={tab === "settings" ? "tab active" : "tab"}
-          onClick={() => {
-            setTab("settings");
-            void fetch("/api/settings")
-              .then((response) => readJson<PublicSettings>(response))
-              .then((data) => setSettings(data))
-              .catch(() => undefined);
-          }}
-        >
-          Настройки
         </button>
       </nav>
 
@@ -1061,16 +1067,31 @@ export function NewsApp() {
   );
 }
 
+function activeFilterCount(filters: FeedFilters): number {
+  let count = 0;
+  if (filters.recency !== "today") count += 1;
+  if (filters.topics.length) count += 1;
+  if (filters.tags.length) count += 1;
+  if (filters.countries.length) count += 1;
+  if (filters.sources.length) count += 1;
+  if (filters.unreadOnly) count += 1;
+  if (filters.multiOnly) count += 1;
+  if (filters.attentionOnly) count += 1;
+  if (filters.mode) count += 1;
+  if (filters.sort === "important") count += 1;
+  if (filters.interests?.length) count += 1;
+  if (filters.interestSubs?.length) count += 1;
+  return count;
+}
+
 function SettingsPanel({
   settings,
   onClose,
   onSaved,
-  embedded = false,
 }: {
   settings: PublicSettings;
   onClose: () => void;
   onSaved: (settings: PublicSettings) => void;
-  embedded?: boolean;
 }) {
   const [provider, setProvider] = useState<PublicSettings["provider"]>(
     settings.provider === "custom" ? "openai" : settings.provider,
@@ -1086,7 +1107,12 @@ function SettingsPanel({
   const [sources, setSources] = useState(settings.sources);
   const [newName, setNewName] = useState("");
   const [newUrl, setNewUrl] = useState("");
+  const [sourceQuery, setSourceQuery] = useState("");
+  const [section, setSection] = useState<"ai" | "feed" | "sources">("ai");
   const [error, setError] = useState("");
+  const visibleSources = sources.filter((source) =>
+    `${source.name} ${source.note || ""}`.toLowerCase().includes(sourceQuery.trim().toLowerCase()),
+  );
 
   async function save() {
     setError("");
@@ -1135,120 +1161,151 @@ function SettingsPanel({
     });
     const data = (await response.json()) as PublicSettings;
     setSources(data.sources);
+    onSaved(data);
     setNewName("");
     setNewUrl("");
   }
 
-  const card = (
-      <div className={embedded ? "settings-card embedded" : "settings-card"}>
-        <h2>Настройки</h2>
-        <Label>Провайдер</Label>
-        <select
-          value={provider}
-          onChange={(event) => {
-            const next = event.target.value as PublicSettings["provider"];
-            setProvider(next);
-            if (next === "deepseek" && (model.startsWith("gpt-") || model === "deepseek-chat")) setModel("deepseek-flash");
-          }}
-        >
-          <option value="openai">OpenAI</option>
-          <option value="anthropic">Anthropic</option>
-          <option value="google">Google</option>
-          <option value="xai">xAI</option>
-          <option value="openrouter">OpenRouter</option>
-          <option value="deepseek">DeepSeek</option>
-        </select>
-        <Label>Модель</Label>
-        <Input value={model} onChange={(event) => setModel(event.target.value)} />
-        <Label>Ключ API {settings.hasKey ? `(сохранён ${settings.keyHint})` : ""}</Label>
-        <Input
-          type="password"
-          value={apiKey}
-          onChange={(event) => setApiKey(event.target.value)}
-          placeholder="Вставьте ключ. Пустое поле оставит прежний."
-        />
-        <Label>Кнопка ИИ на главном экране</Label>
-        <select value={aiButton} onChange={(event) => setAiButton(event.target.value as AiButtonAction)}>
-          <option value="important">Самые важные свежие новости</option>
-          <option value="smart">Умная фильтрация</option>
-          <option value="unread">Только непросмотренные</option>
-          <option value="attention">Только «Обратите внимание»</option>
-        </select>
-        <Label>Обновление ленты, минуты</Label>
-        <Input
-          type="number"
-          value={refreshMinutes}
-          onChange={(event) => setRefreshMinutes(Number(event.target.value))}
-        />
-        <label className="check-row">
-          <Switch checked={attentionEnabled} onCheckedChange={(checked) => setAttentionEnabled(Boolean(checked))} />
-          Помечать острые новости
-        </label>
-        <label className="check-row">
-          <Switch checked={learnHidden} onCheckedChange={(checked) => setLearnHidden(Boolean(checked))} />
-          Скрывать похожие на те, что я убрал
-        </label>
-        {hidden.length ? (
-          <div className="hidden-list">
-            <h3>Скрытые новости</h3>
-            {hidden.map((item) => (
-              <div key={item.id} className="check-row">
-                <span>{item.title}</span>
-                <Button variant="outline" onClick={() => void restoreHidden(item.id)}>
-                  Вернуть
+  return (
+    <div className="overlay center">
+      <button className="overlay-dim" aria-label="Закрыть настройки" onClick={onClose} />
+      <div className="settings-card">
+        <div className="settings-head">
+          <h2>Настройки</h2>
+          <button className="icon-btn" onClick={onClose} aria-label="Закрыть настройки">
+            ×
+          </button>
+        </div>
+        <div className="settings-tabs">
+          <button className={section === "ai" ? "chip active" : "chip"} onClick={() => setSection("ai")}>
+            ИИ
+          </button>
+          <button className={section === "feed" ? "chip active" : "chip"} onClick={() => setSection("feed")}>
+            Лента
+          </button>
+          <button className={section === "sources" ? "chip active" : "chip"} onClick={() => setSection("sources")}>
+            Источники
+          </button>
+        </div>
+        <div className="settings-body">
+          {section === "ai" ? (
+            <>
+              <Label>Провайдер</Label>
+              <select
+                value={provider}
+                onChange={(event) => {
+                  const next = event.target.value as PublicSettings["provider"];
+                  setProvider(next);
+                  if (next === "deepseek" && (model.startsWith("gpt-") || model === "deepseek-chat")) setModel("deepseek-flash");
+                }}
+              >
+                <option value="openai">OpenAI</option>
+                <option value="anthropic">Anthropic</option>
+                <option value="google">Google</option>
+                <option value="xai">xAI</option>
+                <option value="openrouter">OpenRouter</option>
+                <option value="deepseek">DeepSeek</option>
+              </select>
+              <Label>Модель</Label>
+              <Input value={model} onChange={(event) => setModel(event.target.value)} />
+              <Label>Ключ API {settings.hasKey ? `(сохранён ${settings.keyHint})` : ""}</Label>
+              <Input
+                type="password"
+                value={apiKey}
+                onChange={(event) => setApiKey(event.target.value)}
+                placeholder="Вставьте ключ. Пустое поле оставит прежний."
+              />
+              <Label>Кнопка ИИ на главном экране</Label>
+              <select value={aiButton} onChange={(event) => setAiButton(event.target.value as AiButtonAction)}>
+                <option value="important">Самые важные свежие новости</option>
+                <option value="smart">Умная фильтрация</option>
+                <option value="unread">Только непросмотренные</option>
+                <option value="attention">Только «Обратите внимание»</option>
+              </select>
+            </>
+          ) : null}
+          {section === "feed" ? (
+            <>
+              <Label>Обновление ленты, минуты</Label>
+              <Input
+                type="number"
+                value={refreshMinutes}
+                onChange={(event) => setRefreshMinutes(Number(event.target.value))}
+              />
+              <label className="check-row">
+                <Switch checked={attentionEnabled} onCheckedChange={(checked) => setAttentionEnabled(Boolean(checked))} />
+                Помечать острые новости
+              </label>
+              <label className="check-row">
+                <Switch checked={learnHidden} onCheckedChange={(checked) => setLearnHidden(Boolean(checked))} />
+                Скрывать похожие на те, что я убрал
+              </label>
+              {hidden.length ? (
+                <div className="hidden-list">
+                  <h3>Скрытые новости</h3>
+                  {hidden.map((item) => (
+                    <div key={item.id} className="check-row">
+                      <span>{item.title}</span>
+                      <Button variant="outline" onClick={() => void restoreHidden(item.id)}>
+                        Вернуть
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="muted">Скрытых новостей пока нет.</p>
+              )}
+            </>
+          ) : null}
+          {section === "sources" ? (
+            <>
+              <Input
+                value={sourceQuery}
+                onChange={(event) => setSourceQuery(event.target.value)}
+                placeholder="Найти издание"
+              />
+              <div className="source-list">
+                {visibleSources.map((source) => (
+                  <label key={source.id} className="check-row">
+                    <Switch
+                      checked={source.enabled}
+                      onCheckedChange={(checked) =>
+                        setSources((current) =>
+                          current.map((item) =>
+                            item.id === source.id ? { ...item, enabled: Boolean(checked) } : item,
+                          ),
+                        )
+                      }
+                    />
+                    <span>
+                      {source.name}
+                      {source.note ? <small>{source.note}</small> : null}
+                    </span>
+                  </label>
+                ))}
+                {visibleSources.length === 0 ? <p className="muted">Такого издания в списке нет.</p> : null}
+              </div>
+              <div className="date-row">
+                <Input value={newName} onChange={(event) => setNewName(event.target.value)} placeholder="Название издания" />
+                <Input value={newUrl} onChange={(event) => setNewUrl(event.target.value)} placeholder="Адрес RSS" />
+                <Button variant="outline" onClick={() => void addSource()}>
+                  Добавить
                 </Button>
               </div>
-            ))}
-          </div>
-        ) : null}
-        <h3>Источники</h3>
-        <div className="source-list">
-          {sources.map((source) => (
-            <label key={source.id} className="check-row">
-              <Switch
-                checked={source.enabled}
-                onCheckedChange={(checked) =>
-                  setSources((current) =>
-                    current.map((item) =>
-                      item.id === source.id ? { ...item, enabled: Boolean(checked) } : item,
-                    ),
-                  )
-                }
-              />
-              <span>
-                {source.name}
-                {source.note ? <small>{source.note}</small> : null}
-              </span>
-            </label>
-          ))}
-        </div>
-        <div className="date-row">
-          <Input value={newName} onChange={(event) => setNewName(event.target.value)} placeholder="Название издания" />
-          <Input value={newUrl} onChange={(event) => setNewUrl(event.target.value)} placeholder="Адрес RSS" />
-          <Button variant="outline" onClick={() => void addSource()}>
-            Добавить
-          </Button>
+            </>
+          ) : null}
         </div>
         {error ? <p className="error">{error}</p> : null}
         {saved ? <p className="muted">Сохранено</p> : null}
         <div className="filter-actions">
-          {embedded ? null : (
-            <Button variant="outline" className="round-btn" onClick={onClose}>
-              Назад
-            </Button>
-          )}
+          <Button variant="outline" className="round-btn" onClick={onClose}>
+            Закрыть
+          </Button>
           <Button className="round-btn" onClick={() => void save()}>
             Сохранить
           </Button>
         </div>
       </div>
-  );
-
-  if (embedded) return card;
-  return (
-    <div className="overlay center">
-      <button className="overlay-dim" aria-label="Закрыть настройки" onClick={onClose} />
-      {card}
     </div>
   );
 }
@@ -1345,7 +1402,7 @@ function ChatDock({ hasKey, model }: { hasKey: boolean; model: string }) {
       </div>
       <div className="chat-log" ref={logRef}>
         {!hasKey ? (
-          <p className="muted">Чтобы чат отвечал, укажите ключ API во вкладке «Настройки». Лента работает и без ключа.</p>
+          <p className="muted">Чтобы чат отвечал, укажите ключ API в настройках. Лента работает и без ключа.</p>
         ) : null}
         {messages.map((message) => (
           <p key={message.id} className={message.role}>

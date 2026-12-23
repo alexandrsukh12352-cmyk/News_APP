@@ -239,7 +239,32 @@ body:has(.desktop-titlebar) nextjs-portal {
 .top-actions {
   margin-left: auto;
   display: flex;
+  align-items: center;
   gap: 8px;
+}
+
+.filter-btn {
+  height: 40px;
+  border: 0;
+  border-radius: 999px;
+  padding: 0 14px;
+  background: rgba(92, 70, 52, 0.9);
+  color: #fffaf4;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+}
+
+.filter-btn span {
+  min-width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: #fffaf4;
+  color: #5c4634;
+  font-size: 11px;
+  display: grid;
+  place-items: center;
 }
 
 .icon-btn {
@@ -604,7 +629,44 @@ body:has(.desktop-titlebar) nextjs-portal {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding-bottom: 88px;
+  width: min(560px, 100%);
+  height: min(86vh, 720px);
+  max-height: min(86vh, 720px);
+  overflow: hidden;
+  padding-bottom: 16px;
+}
+
+.settings-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.settings-head h2 {
+  margin-bottom: 0;
+}
+
+.settings-tabs {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.settings-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-right: 2px;
+}
+
+.source-list {
+  max-height: 280px;
+  overflow: auto;
+  padding-right: 4px;
 }
 
 .settings-card select,
@@ -623,7 +685,7 @@ body:has(.desktop-titlebar) nextjs-portal {
 
 .tabbar {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 8px;
   margin: 0 16px calc(14px + env(safe-area-inset-bottom));
   padding: 8px;
@@ -644,21 +706,6 @@ body:has(.desktop-titlebar) nextjs-portal {
 .tab.active {
   background: rgba(92, 70, 52, 0.9);
   color: #fffaf4;
-}
-
-.settings-card.embedded {
-  margin: 0 16px 8px;
-  width: auto;
-  max-height: none;
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-}
-
-.settings-card.embedded .filter-actions {
-  position: static;
-  background: transparent;
-  padding: 8px 0 0;
 }
 
 .chat-page {
@@ -764,13 +811,28 @@ body:has(.desktop-titlebar) nextjs-portal {
     bottom: 118px;
   }
 
-  .chat-head,
-  .topbar {
+  .chat-head {
     align-items: stretch;
     flex-direction: column;
   }
 
+  .topbar {
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 8px 10px 6px;
+    padding: 8px;
+  }
+
+  .brand span {
+    display: none;
+  }
+
   .top-actions {
-    margin-left: 0;
+    margin-left: auto;
+  }
+
+  .filter-btn {
+    padding: 0 12px;
   }
 }
