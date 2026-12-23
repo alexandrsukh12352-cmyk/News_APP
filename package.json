@@ -1,6 +1,6 @@
 {
   "name": "svodka",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Новостная сводка выбранных изданий",
   "author": "Сводка",
@@ -44,9 +44,16 @@
       }
     ],
     "win": {
+      "icon": "public/icon-512.png",
+      "artifactName": "Svodka-${version}.exe",
       "target": [
         "portable"
       ]
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "alexandrsukh12352-cmyk",
+      "repo": "News_APP"
     }
   },
   "dependencies": {

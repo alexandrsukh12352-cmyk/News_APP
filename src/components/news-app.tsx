@@ -7,6 +7,7 @@ import {
   SlidersHorizontal,
   Sparkles,
 } from "lucide-react";
+import { DesktopChrome } from "@/components/desktop-chrome";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -452,6 +453,7 @@ export function NewsApp() {
 
   return (
     <div className="news-shell">
+      <DesktopChrome />
       <header className="topbar">
         <button className="icon-btn" onClick={() => void runAiButton()} aria-label="Действие ИИ">
           <Sparkles size={18} />

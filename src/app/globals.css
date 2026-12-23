@@ -129,6 +129,61 @@
   }
 }
 
+body:has(.desktop-titlebar) nextjs-portal {
+  display: none;
+}
+
+.desktop-titlebar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 40px;
+  padding: 0 8px 0 16px;
+  background: rgba(255, 252, 248, 0.92);
+  border-bottom: 1px solid rgba(120, 92, 64, 0.12);
+  -webkit-app-region: drag;
+  user-select: none;
+}
+
+.desktop-titlebar strong {
+  font-size: 14px;
+}
+
+.desktop-window-buttons {
+  display: flex;
+  gap: 4px;
+  -webkit-app-region: no-drag;
+}
+
+.desktop-window-buttons button {
+  width: 36px;
+  height: 28px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #3d342c;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.desktop-window-buttons button:hover {
+  background: rgba(92, 70, 52, 0.08);
+}
+
+.desktop-window-buttons .close:hover {
+  background: #b42318;
+  color: white;
+}
+
+.desktop-update {
+  margin: 8px 16px 0;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: rgba(255, 252, 248, 0.86);
+  color: #5c4634;
+  font-size: 13px;
+}
+
 .news-shell {
   height: 100dvh;
   overflow: hidden;

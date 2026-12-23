@@ -1,10 +1,12 @@
-const { app, BrowserWindow, shell } = require("electron");
+const { app, BrowserWindow, Menu, ipcMain, shell } = require("electron");
 const { spawn } = require("node:child_process");
 const path = require("node:path");
 const http = require("node:http");
+const { startUpdateChecks } = require("./updater.cjs");
 
 const PORT = process.env.NEWS_PORT || "47821";
 let serverProcess = null;
+let mainWindow = null;
 
 function waitForServer(url, attempts = 60) {
   return new Promise((resolve, reject) => {
@@ -37,38 +39,75 @@ function startStandalone() {
   });
 }
 
+function localAppUrl(url) {
+  try {
+    const parsed = new URL(url);
+    return parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost";
+  } catch {
+    return false;
+  }
+}
+
 async function createWindow() {
-  const win = new BrowserWindow({
+  Menu.setApplicationMenu(null);
+  mainWindow = new BrowserWindow({
     width: 1280,
     height: 860,
     minWidth: 900,
     minHeight: 640,
     backgroundColor: "#f7f1e8",
+    title: "Сводка",
+    frame: false,
     autoHideMenuBar: true,
+    show: false,
     webPreferences: {
+      preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
     },
   });
 
-  win.webContents.setWindowOpenHandler(({ url }) => {
+  mainWindow.once("ready-to-show", () => mainWindow?.show());
+
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     shell.openExternal(url);
     return { action: "deny" };
+  });
+
+  mainWindow.webContents.on("will-navigate", (event, url) => {
+    if (localAppUrl(url)) return;
+    event.preventDefault();
+    void shell.openExternal(url);
   });
 
   const devUrl = process.env.NEWS_DEV_URL;
   if (devUrl) {
     await waitForServer(devUrl);
-    await win.loadURL(devUrl);
-    return;
+    await mainWindow.loadURL(devUrl);
+  } else {
+    startStandalone();
+    const url = `http://127.0.0.1:${PORT}`;
+    await waitForServer(url);
+    await mainWindow.loadURL(url);
   }
 
-  startStandalone();
-  const url = `http://127.0.0.1:${PORT}`;
-  await waitForServer(url);
-  await win.loadURL(url);
+  startUpdateChecks((message) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("update-status", message);
+    }
+  });
 }
 
+ipcMain.on("window-minimize", () => mainWindow?.minimize());
+ipcMain.on("window-maximize", () => {
+  if (!mainWindow) return;
+  if (mainWindow.isMaximized()) mainWindow.unmaximize();
+  else mainWindow.maximize();
+});
+ipcMain.on("window-close", () => mainWindow?.close());
+
+app.setName("Сводка");
 app.whenReady().then(createWindow);
 
 app.on("window-all-closed", () => {
