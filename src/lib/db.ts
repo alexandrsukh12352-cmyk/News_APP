@@ -213,8 +213,8 @@ export async function markViewed(ids: string[]) {
 
 export async function publicSettings(): Promise<PublicSettings> {
   const key = (await getSetting("apiKey")) || envValue("NEWS_AI_API_KEY");
-  const provider = ((await getSetting("provider")) || "openai") as ProviderId;
-  const storedModel = (await getSetting("model")) || "gpt-4.1-mini";
+  const provider = ((await getSetting("provider")) || "deepseek") as ProviderId;
+  const storedModel = (await getSetting("model")) || "deepseek-flash";
   const model =
     provider === "deepseek" &&
     (storedModel === "deepseek-chat" || storedModel === "deepseek-reasoner" || storedModel.startsWith("gpt-"))

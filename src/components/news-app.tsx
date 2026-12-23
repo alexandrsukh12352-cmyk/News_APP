@@ -1632,6 +1632,16 @@ function SettingsPanel({
             ×
           </button>
         </div>
+        {typeof window !== "undefined" &&
+        !(window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.() ? (
+          <p className="muted">
+            Android:{" "}
+            <a href="/Svodka.apk" download="Svodka.apk">
+              скачать файл Сводка.apk
+            </a>
+            . Откройте его на телефоне и разрешите установку.
+          </p>
+        ) : null}
         <div className="settings-tabs">
           <button className={section === "ai" ? "chip active" : "chip"} onClick={() => setSection("ai")}>
             ИИ
