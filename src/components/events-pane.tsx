@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { EventMap } from "@/components/event-map";
 import { EVENT_CITIES, EVENT_TREE, cityById } from "@/lib/event-tree";
 import type { DayEvent } from "@/lib/events";
@@ -33,6 +33,9 @@ export function EventsPane() {
     return search.toString();
   }, [city, when, lane, group, sub, freeOnly, query]);
   const loading = loaded !== params;
+  const pickEvent = useCallback((event: DayEvent | null) => {
+    setPicked((current) => (event && current?.id === event.id ? null : event));
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -44,6 +47,7 @@ export function EventsPane() {
           setEvents(data.events || []);
           setNote(data.note || "");
           setError("");
+          setPicked(null);
           setLoaded(params);
         }
       })
@@ -158,11 +162,22 @@ export function EventsPane() {
         </div>
       ) : null}
 
-      <EventMap lat={selectedCity.lat} lon={selectedCity.lon} events={events} onPick={setPicked} />
+      <EventMap
+        lat={selectedCity.lat}
+        lon={selectedCity.lon}
+        events={events}
+        onPick={pickEvent}
+        selectedId={picked?.id ?? null}
+      />
 
       {picked ? (
         <article className="event-card picked">
-          <strong>{picked.title}</strong>
+          <div className="event-picked-head">
+            <strong>{picked.title}</strong>
+            <button type="button" className="text-btn" onClick={() => setPicked(null)}>
+              Свернуть
+            </button>
+          </div>
           <p>
             {picked.when} · {picked.venue}
           </p>
@@ -183,7 +198,11 @@ export function EventsPane() {
         ) : null}
         {note ? <p className="muted event-note">{note}</p> : null}
         {events.map((event) => (
-          <button key={event.id} className="event-card" onClick={() => setPicked(event)}>
+          <button
+            key={event.id}
+            className="event-card"
+            onClick={() => pickEvent(event)}
+          >
             <span>
               {event.when} · {event.price}
             </span>

@@ -822,6 +822,26 @@ body:has(.desktop-titlebar) nextjs-portal {
   margin: 0 16px 10px;
 }
 
+.event-picked-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.event-picked-head .text-btn {
+  flex: none;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #5c4634;
+  color: #fffaf4;
+  font-size: 13px;
+}
+
+.event-card.picked p {
+  margin: 0;
+}
+
 .tabbar {
   display: grid;
   grid-template-columns: repeat(3, 1fr);

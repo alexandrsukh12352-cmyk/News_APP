@@ -9,13 +9,16 @@ export function EventMap({
   lon,
   events,
   onPick,
+  selectedId,
 }: {
   lat: number;
   lon: number;
   events: DayEvent[];
-  onPick: (event: DayEvent) => void;
+  onPick: (event: DayEvent | null) => void;
+  selectedId: string | null;
 }) {
   const host = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<import("leaflet").Map | null>(null);
 
   useEffect(() => {
     const node = host.current;
@@ -26,6 +29,7 @@ export function EventMap({
     void import("leaflet").then((leaflet) => {
       if (cancelled || !host.current) return;
       map = leaflet.map(host.current, { zoomControl: true, attributionControl: true }).setView([lat, lon], 12);
+      mapRef.current = map;
       leaflet
         .tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
           attribution: "&copy; OpenStreetMap",
@@ -57,9 +61,14 @@ export function EventMap({
 
     return () => {
       cancelled = true;
+      mapRef.current = null;
       map?.remove();
     };
   }, [lat, lon, events, onPick]);
+
+  useEffect(() => {
+    if (!selectedId) mapRef.current?.closePopup();
+  }, [selectedId]);
 
   return <div ref={host} className="event-map" />;
 }
