@@ -90,21 +90,43 @@ export async function handleApi(request: Request): Promise<Response> {
 }
 
 async function eventsGet(url: URL) {
-  try {
-    const when = url.searchParams.get("when") === "tomorrow" ? "tomorrow" : "today";
-    const result = await loadEvents({
-      city: url.searchParams.get("city") || "moscow",
-      when,
-      lane: url.searchParams.get("lane") || undefined,
-      group: url.searchParams.get("group") || undefined,
-      sub: url.searchParams.get("sub") || undefined,
-      freeOnly: url.searchParams.get("free") === "1",
-      query: url.searchParams.get("q") || undefined,
-    });
-    return Response.json(result);
-  } catch {
-    return Response.json({ error: "Не удалось загрузить события" }, { status: 502 });
+  const when = url.searchParams.get("when") === "tomorrow" ? "tomorrow" : "today";
+  const query = {
+    city: url.searchParams.get("city") || "moscow",
+    when,
+    lane: url.searchParams.get("lane") || undefined,
+    group: url.searchParams.get("group") || undefined,
+    sub: url.searchParams.get("sub") || undefined,
+    freeOnly: url.searchParams.get("free") === "1",
+    query: url.searchParams.get("q") || undefined,
+  } as const;
+  if (url.searchParams.get("stream") !== "1") {
+    try {
+      return Response.json(await loadEvents(query));
+    } catch {
+      return Response.json({ error: "Не удалось загрузить события" }, { status: 502 });
+    }
   }
+
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream({
+    async start(controller) {
+      const send = (payload: unknown) => controller.enqueue(encoder.encode(`${JSON.stringify(payload)}\n`));
+      try {
+        await loadEvents(query, (snapshot) => send({ type: snapshot.done ? "done" : "partial", ...snapshot }));
+      } catch {
+        send({ type: "error", error: "Не удалось загрузить события" });
+      } finally {
+        controller.close();
+      }
+    },
+  });
+  return new Response(stream, {
+    headers: {
+      "content-type": "application/x-ndjson; charset=utf-8",
+      "cache-control": "no-store",
+    },
+  });
 }
 
 async function feed(url: URL) {

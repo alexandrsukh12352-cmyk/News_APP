@@ -1168,6 +1168,10 @@ body:has(.desktop-titlebar) nextjs-portal {
 }
 
 @media (max-width: 800px) {
+  .event-map {
+    height: 200px;
+  }
+
   .filter-panel {
     width: 100%;
   }

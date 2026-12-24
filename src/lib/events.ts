@@ -1,5 +1,8 @@
-import { cityById, SPONTANNO_SUBS, subsFor } from "./event-tree";
+import { cityById, SPONTANNO_SUBS } from "./event-tree";
+import { applyEventFilters } from "./event-filter";
 import { outboundFetch } from "./net";
+
+export { applyEventFilters };
 
 export type DayEvent = {
   id: string;
@@ -34,104 +37,116 @@ export type EventQuery = {
 
 const cache = new Map<string, { at: number; events: DayEvent[]; note: string }>();
 
-export async function loadEvents(query: EventQuery): Promise<{ events: DayEvent[]; note: string; city: ReturnType<typeof cityById> }> {
+export type EventSnapshot = {
+  events: DayEvent[];
+  note: string;
+  city: ReturnType<typeof cityById>;
+  done: boolean;
+};
+
+export async function loadEvents(
+  query: EventQuery,
+  onUpdate?: (snapshot: EventSnapshot) => void,
+): Promise<{ events: DayEvent[]; note: string; city: ReturnType<typeof cityById> }> {
   const city = cityById(query.city);
-  const key = JSON.stringify(query);
+  const key = `${city.id}|${query.when}`;
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < 10 * 60 * 1000) {
-    return { events: hit.events, note: hit.note, city };
+    const events = applyEventFilters(hit.events, query);
+    onUpdate?.({ events, note: hit.note, city, done: true });
+    return { events, note: hit.note, city };
   }
 
-  const wanted = query.sub ? [query.sub] : subsFor(query.lane, query.group);
   const notes: string[] = [];
   const events: DayEvent[] = [];
+  const spontanno = [...SPONTANNO_SUBS];
+  const publish = (done: boolean) => {
+    const ready = dedupeEvents(events);
+    ready.sort((a, b) => (a.startsAt || "99").localeCompare(b.startsAt || "99"));
+    onUpdate?.({ events: applyEventFilters(ready, query), note: notes.join(" "), city, done });
+    return ready;
+  };
 
-  const spontanno = wanted.filter((id) => SPONTANNO_SUBS.has(id));
-  const places = wanted.filter((id) => id === "nightclub" || id === "basketball" || id === "football");
   const jobs: Array<Promise<void>> = [];
 
-  if (spontanno.length) {
-    jobs.push(
-      loadSpontanno(city.name, query, spontanno)
-        .then((result) => {
-          events.push(...result.events);
-          if (result.partial) notes.push("СПОНТАННО успел отдать не все страницы.");
-        })
-        .catch(() => {
-          notes.push("Афиша СПОНТАННО сейчас не ответила.");
-        }),
-    );
-  }
+  jobs.push(
+    loadSpontanno(city.name, query, spontanno, (batch) => {
+      events.push(...batch);
+      publish(false);
+    })
+      .then((result) => {
+        if (result.partial) notes.push("СПОНТАННО успел отдать не все страницы.");
+        publish(false);
+      })
+      .catch(() => {
+        notes.push("Афиша СПОНТАННО сейчас не ответила.");
+        publish(false);
+      }),
+  );
 
-  if (wanted.includes("na")) {
-    jobs.push(
-      loadMeetings(city, query.when)
-        .then((rows) => {
-          events.push(...rows);
-        })
-        .catch(() => {
-          notes.push("Расписание собраний сейчас не ответило.");
-        }),
-    );
-  }
+  jobs.push(
+    loadMeetings(city, query.when)
+      .then((rows) => {
+        events.push(...rows);
+        publish(false);
+      })
+      .catch(() => {
+        notes.push("Расписание собраний сейчас не ответило.");
+        publish(false);
+      }),
+  );
 
-  if (places.length) {
-    jobs.push(
-      loadPlaces(city, places)
-        .then((rows) => {
-          events.push(...rows);
-        })
-        .catch(() => {
-          notes.push("Площадки OpenStreetMap сейчас не ответили.");
-        }),
-    );
-  }
+  jobs.push(
+    loadPlaces(city, ["nightclub", "basketball", "football"])
+      .then((rows) => {
+        events.push(...rows);
+        publish(false);
+      })
+      .catch(() => {
+        notes.push("Площадки OpenStreetMap сейчас не ответили.");
+        publish(false);
+      }),
+  );
 
-  if (spontanno.length) {
-    jobs.push(
-      loadKassir(city.id, query)
-        .then((rows) => {
-          events.push(...rows.filter((event) => wanted.includes(event.sub)));
-        })
-        .catch(() => {
-          notes.push("Афиша Kassir сейчас не ответила.");
-        }),
-    );
-  }
+  jobs.push(
+    loadKassir(city.id, query)
+      .then((rows) => {
+        events.push(...rows);
+        publish(false);
+      })
+      .catch(() => {
+        notes.push("Афиша Kassir сейчас не ответила.");
+        publish(false);
+      }),
+  );
 
-  if (city.id === "vladivostok" && spontanno.length) {
+  if (city.id === "vladivostok") {
     jobs.push(
       loadVlAfisha(query)
         .then((rows) => {
-          events.push(...rows.filter((event) => wanted.includes(event.sub)));
+          events.push(...rows);
+          publish(false);
         })
         .catch(() => {
           notes.push("Афиша VL.ru сейчас не ответила.");
+          publish(false);
         }),
     );
   }
 
   await Promise.all(jobs);
 
-  const filtered = dedupeEvents(events).filter((event) => {
-    if (query.freeOnly && !event.free) return false;
-    if (query.query) {
-      const hay = `${event.title} ${event.venue} ${event.summary}`.toLowerCase();
-      if (!hay.includes(query.query.toLowerCase())) return false;
-    }
-    return true;
-  });
-
-  filtered.sort((a, b) => (a.startsAt || "99").localeCompare(b.startsAt || "99"));
+  const ready = publish(true);
   const note = notes.join(" ");
-  cache.set(key, { at: Date.now(), events: filtered, note });
-  return { events: filtered, note, city };
+  cache.set(key, { at: Date.now(), events: ready, note });
+  return { events: applyEventFilters(ready, query), note, city };
 }
 
 async function loadSpontanno(
   cityName: string,
   query: EventQuery,
   categories: string[],
+  onBatch?: (batch: DayEvent[]) => void,
 ): Promise<{ events: DayEvent[]; partial: boolean }> {
   const events: DayEvent[] = [];
   const pending = categories.length ? [...categories] : [""];
@@ -158,12 +173,13 @@ async function loadSpontanno(
           limit: 20,
         };
         if (category) args.categories = [category];
-        if (query.freeOnly) args.free_only = true;
-        if (query.query) args.query = query.query;
         if (cursor) args.cursor = cursor;
         const payload = await callSpontanno("search_events", args);
-        const batch = Array.isArray(payload.events) ? payload.events : [];
-        for (const item of batch) events.push(fromSpontanno(item as Record<string, unknown>));
+        const batch = (Array.isArray(payload.events) ? payload.events : []).map((item) =>
+          fromSpontanno(item as Record<string, unknown>),
+        );
+        events.push(...batch);
+        if (batch.length) onBatch?.(batch);
         cursor = typeof payload.next_cursor === "string" ? payload.next_cursor : undefined;
         if (!cursor || batch.length === 0) break;
         if (page === 11) partial = true;
@@ -171,7 +187,7 @@ async function loadSpontanno(
     }
   }
 
-  await Promise.all([worker(), worker(), worker(), worker()]);
+  await Promise.all([worker(), worker(), worker(), worker(), worker(), worker()]);
   return { events, partial };
 }
 

@@ -1,9 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { EventMap } from "@/components/event-map";
 import { EVENT_CITIES, EVENT_TREE, cityById } from "@/lib/event-tree";
+import { applyEventFilters } from "@/lib/event-filter";
 import type { DayEvent } from "@/lib/events";
+
+const PAGE = 24;
 
 export function EventsPane() {
   const [city, setCity] = useState("moscow");
@@ -15,52 +18,65 @@ export function EventsPane() {
   const [query, setQuery] = useState("");
   const [events, setEvents] = useState<DayEvent[]>([]);
   const [note, setNote] = useState("");
-  const [loaded, setLoaded] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [picked, setPicked] = useState<DayEvent | null>(null);
+  const [pageState, setPageState] = useState({ key: "moscow|today||||false|", visible: PAGE });
+  const listRef = useRef<HTMLDivElement>(null);
 
   const selectedCity = cityById(city);
   const laneDef = EVENT_TREE.find((item) => item.id === lane) || null;
   const groupDef = laneDef?.groups.find((item) => item.id === group) || null;
-
-  const params = useMemo(() => {
-    const search = new URLSearchParams({ city, when });
-    if (lane) search.set("lane", lane);
-    if (group) search.set("group", group);
-    if (sub) search.set("sub", sub);
-    if (freeOnly) search.set("free", "1");
-    if (query.trim()) search.set("q", query.trim());
-    return search.toString();
-  }, [city, when, lane, group, sub, freeOnly, query]);
-  const loading = loaded !== params;
+  const shown = useMemo(
+    () =>
+      applyEventFilters(events, {
+        city,
+        when,
+        lane: lane || undefined,
+        group: group || undefined,
+        sub: sub || undefined,
+        freeOnly,
+        query: query.trim() || undefined,
+      }),
+    [events, city, when, lane, group, sub, freeOnly, query],
+  );
+  const filterKey = `${city}|${when}|${lane || ""}|${group || ""}|${sub || ""}|${freeOnly}|${query}`;
+  const visible = pageState.key === filterKey ? pageState.visible : PAGE;
   const pickEvent = useCallback((event: DayEvent | null) => {
     setPicked((current) => (event && current?.id === event.id ? null : event));
   }, []);
 
   useEffect(() => {
     let cancelled = false;
-    void fetch(`/api/events?${params}`)
-      .then(async (response) => {
-        const data = (await response.json()) as { events?: DayEvent[]; note?: string; error?: string };
-        if (!response.ok) throw new Error(data.error || "Не удалось загрузить события");
-        if (!cancelled) {
-          setEvents(data.events || []);
-          setNote(data.note || "");
-          setError("");
-          setPicked(null);
-          setLoaded(params);
+    const cacheKey = `svodka-events:${city}:${when}:${new Date().toISOString().slice(0, 10)}`;
+    void Promise.resolve().then(() => {
+      if (cancelled) return;
+      const cached = readEventCache(cacheKey);
+      setPicked(null);
+      setError("");
+      setNote(cached?.note || "");
+      setEvents(cached?.events || []);
+      setLoading(!cached);
+      return readEventStream(`/api/events?city=${encodeURIComponent(city)}&when=${when}&stream=1`, (snapshot) => {
+        if (cancelled) return;
+        setEvents(snapshot.events);
+        setNote(snapshot.note);
+        setError("");
+        if (snapshot.done) {
+          setLoading(false);
+          writeEventCache(cacheKey, snapshot.events, snapshot.note);
         }
-      })
-      .catch((reason: unknown) => {
-        if (!cancelled) {
-          setError(reason instanceof Error ? reason.message : "Не удалось загрузить события");
-          setLoaded(params);
-        }
+      }).catch((reason: unknown) => {
+        if (cancelled) return;
+        if (!cached) setError(reason instanceof Error ? reason.message : "Не удалось загрузить события");
+        setLoading(false);
       });
+    });
+
     return () => {
       cancelled = true;
     };
-  }, [params]);
+  }, [city, when]);
 
   return (
     <div className="events-pane">
@@ -68,9 +84,9 @@ export function EventsPane() {
         <div className="brand">
           <strong>Афиша</strong>
           <span className="event-count">
-            {loading
+            {loading && shown.length === 0
               ? "куда можно прийти"
-              : `${events.length} на ${when === "today" ? "сегодня" : "завтра"}`}
+              : `${shown.length} на ${when === "today" ? "сегодня" : "завтра"}${loading ? ", ещё собираю" : ""}`}
           </span>
         </div>
         <label className="event-city">
@@ -169,7 +185,7 @@ export function EventsPane() {
       <EventMap
         lat={selectedCity.lat}
         lon={selectedCity.lon}
-        events={events}
+        events={shown}
         onPick={pickEvent}
         selectedId={picked?.id ?? null}
       />
@@ -194,19 +210,24 @@ export function EventsPane() {
         </article>
       ) : null}
 
-      <div className="event-list">
-        {loading ? <p className="empty">Собираю, куда можно прийти…</p> : null}
+      <div
+        className="event-list"
+        ref={listRef}
+        onScroll={(event) => {
+          const node = event.currentTarget;
+          if (node.scrollTop + node.clientHeight > node.scrollHeight - 240) {
+            setPageState({ key: filterKey, visible: Math.min(shown.length, visible + PAGE) });
+          }
+        }}
+      >
+        {loading && shown.length === 0 ? <p className="empty">Собираю, куда можно прийти…</p> : null}
         {error ? <p className="empty error">{error}</p> : null}
-        {!loading && !error && events.length === 0 ? (
+        {!loading && !error && shown.length === 0 ? (
           <p className="empty">На этот день и фильтр источники ничего не отдали.</p>
         ) : null}
         {note ? <p className="muted event-note">{note}</p> : null}
-        {events.map((event) => (
-          <button
-            key={event.id}
-            className="event-card"
-            onClick={() => pickEvent(event)}
-          >
+        {shown.slice(0, visible).map((event) => (
+          <button key={event.id} className="event-card" onClick={() => pickEvent(event)}>
             <span>
               {event.when} · {event.price}
             </span>
@@ -218,6 +239,11 @@ export function EventsPane() {
             <small>{event.worth}</small>
           </button>
         ))}
+        {visible < shown.length ? (
+          <button type="button" className="chip" onClick={() => setPageState({ key: filterKey, visible: visible + PAGE })}>
+            Показать ещё
+          </button>
+        ) : null}
         <p className="muted event-note">
           События:{" "}
           <a href="https://spontanno.space" target="_blank" rel="noreferrer">
@@ -240,4 +266,63 @@ export function EventsPane() {
       </div>
     </div>
   );
+}
+
+async function readEventStream(
+  url: string,
+  onSnapshot: (snapshot: { events: DayEvent[]; note: string; done: boolean }) => void,
+) {
+  const response = await fetch(url);
+  if (!response.ok || !response.body) {
+    const data = (await response.json().catch(() => ({}))) as { error?: string };
+    throw new Error(data.error || "Не удалось загрузить события");
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let sawDone = false;
+  while (true) {
+    const chunk = await reader.read();
+    if (chunk.done) break;
+    buffer += decoder.decode(chunk.value, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop() || "";
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      const payload = JSON.parse(line) as {
+        type?: string;
+        events?: DayEvent[];
+        note?: string;
+        error?: string;
+      };
+      if (payload.type === "error") throw new Error(payload.error || "Не удалось загрузить события");
+      onSnapshot({
+        events: payload.events || [],
+        note: payload.note || "",
+        done: payload.type === "done",
+      });
+      if (payload.type === "done") sawDone = true;
+    }
+  }
+  if (!sawDone) throw new Error("Не удалось загрузить события");
+}
+
+function readEventCache(key: string): { events: DayEvent[]; note: string } | null {
+  try {
+    const raw = sessionStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { at?: number; events?: DayEvent[]; note?: string };
+    if (!parsed.at || Date.now() - parsed.at > 10 * 60 * 1000 || !Array.isArray(parsed.events)) return null;
+    return { events: parsed.events, note: parsed.note || "" };
+  } catch {
+    return null;
+  }
+}
+
+function writeEventCache(key: string, events: DayEvent[], note: string) {
+  try {
+    sessionStorage.setItem(key, JSON.stringify({ at: Date.now(), events, note }));
+  } catch {
+    // A full session store should not block the list.
+  }
 }

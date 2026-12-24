@@ -82,7 +82,7 @@ export function EventMap({
     };
   }, []);
 
-  const viewKey = `${lat}:${lon}:${events.map((event) => event.id).join(",")}`;
+  const viewKey = `${lat}:${lon}`;
   const [seenKey, setSeenKey] = useState(viewKey);
   if (seenKey !== viewKey) {
     setSeenKey(viewKey);
