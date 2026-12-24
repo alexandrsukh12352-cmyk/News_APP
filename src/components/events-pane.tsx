@@ -67,7 +67,11 @@ export function EventsPane() {
       <header className="topbar">
         <div className="brand">
           <strong>Афиша</strong>
-          <span>куда можно прийти {when === "today" ? "сегодня" : "завтра"}</span>
+          <span className="event-count">
+            {loading
+              ? "куда можно прийти"
+              : `${events.length} на ${when === "today" ? "сегодня" : "завтра"}`}
+          </span>
         </div>
         <label className="event-city">
           Город
@@ -223,7 +227,15 @@ export function EventsPane() {
           <a href="https://reachout.kurtrasmussen.com/" target="_blank" rel="noreferrer">
             Reachout
           </a>
-          . Площадки: OpenStreetMap.
+          . Площадки: OpenStreetMap. Билеты:{" "}
+          <a href="https://www.kassir.ru/" target="_blank" rel="noreferrer">
+            Kassir
+          </a>
+          . Владивосток:{" "}
+          <a href="https://www.vl.ru/afisha/vladivostok" target="_blank" rel="noreferrer">
+            VL.ru
+          </a>
+          .
         </p>
       </div>
     </div>

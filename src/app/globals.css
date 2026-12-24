@@ -779,11 +779,111 @@ body:has(.desktop-titlebar) nextjs-portal {
 }
 
 .event-map {
-  height: 240px;
+  position: relative;
+  height: 320px;
   border-radius: 18px;
   overflow: hidden;
   border: 1px solid rgba(255, 255, 255, 0.75);
   z-index: 0;
+  background: #e6dfd4;
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+}
+
+.event-map:active {
+  cursor: grabbing;
+}
+
+.event-map-tile {
+  position: absolute;
+  width: 256px;
+  height: 256px;
+  pointer-events: none;
+}
+
+.event-map-tile.pending {
+  background: #efe8de;
+}
+
+.event-map-marker {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  border: 1px solid #5c4634;
+  border-radius: 50%;
+  padding: 0;
+  box-shadow: 0 0 0 2px rgba(255, 252, 248, 0.7);
+}
+
+.event-map-marker.active {
+  width: 18px;
+  height: 18px;
+  margin: -9px 0 0 -9px;
+}
+
+.event-map-popup {
+  position: absolute;
+  z-index: 3;
+  width: min(220px, calc(100% - 24px));
+  transform: translate(-50%, calc(-100% - 12px));
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: rgba(255, 252, 248, 0.96);
+  color: #3d322b;
+  box-shadow: 0 8px 20px rgba(61, 50, 43, 0.16);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  pointer-events: none;
+}
+
+.event-map-popup.below {
+  transform: translate(-50%, 14px);
+}
+
+.event-map-popup strong {
+  font-size: 13px;
+}
+
+.event-map-zoom {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.event-map-zoom button {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 8px;
+  background: rgba(255, 252, 248, 0.94);
+  color: #3d322b;
+  font-size: 18px;
+  line-height: 1;
+}
+
+.event-map-attr {
+  position: absolute;
+  right: 8px;
+  bottom: 6px;
+  z-index: 4;
+  margin: 0;
+  padding: 2px 6px;
+  border-radius: 8px;
+  background: rgba(255, 252, 248, 0.86);
+  color: #5c4634;
+  font-size: 10px;
+}
+
+.event-map-attr a {
+  color: inherit;
 }
 
 .map-yandex-logo {
@@ -812,11 +912,6 @@ body:has(.desktop-titlebar) nextjs-portal {
   font-size: 12px;
   font-weight: 700;
   text-decoration: none;
-}
-
-.event-map .leaflet-container {
-  height: 100%;
-  width: 100%;
 }
 
 .event-list {
@@ -1125,6 +1220,10 @@ body:has(.desktop-titlebar) nextjs-portal {
 
   .brand span {
     display: none;
+  }
+
+  .brand .event-count {
+    display: inline;
   }
 
   .top-actions {

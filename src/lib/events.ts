@@ -47,33 +47,73 @@ export async function loadEvents(query: EventQuery): Promise<{ events: DayEvent[
   const events: DayEvent[] = [];
 
   const spontanno = wanted.filter((id) => SPONTANNO_SUBS.has(id));
-  const browseAll = !query.lane && !query.group && !query.sub;
+  const places = wanted.filter((id) => id === "nightclub" || id === "basketball" || id === "football");
+  const jobs: Array<Promise<void>> = [];
+
   if (spontanno.length) {
-    try {
-      events.push(...(await loadSpontanno(city.name, query, browseAll ? [] : spontanno)));
-    } catch {
-      notes.push("Афиша СПОНТАННО сейчас не ответила.");
-    }
+    jobs.push(
+      loadSpontanno(city.name, query, spontanno)
+        .then((result) => {
+          events.push(...result.events);
+          if (result.partial) notes.push("СПОНТАННО успел отдать не все страницы.");
+        })
+        .catch(() => {
+          notes.push("Афиша СПОНТАННО сейчас не ответила.");
+        }),
+    );
   }
 
   if (wanted.includes("na")) {
-    try {
-      events.push(...(await loadMeetings(city, query.when)));
-    } catch {
-      notes.push("Расписание собраний сейчас не ответило.");
-    }
+    jobs.push(
+      loadMeetings(city, query.when)
+        .then((rows) => {
+          events.push(...rows);
+        })
+        .catch(() => {
+          notes.push("Расписание собраний сейчас не ответило.");
+        }),
+    );
   }
 
-  const places = wanted.filter((id) => id === "nightclub" || id === "basketball" || id === "football");
   if (places.length) {
-    try {
-      events.push(...(await loadPlaces(city, places)));
-    } catch {
-      notes.push("Площадки OpenStreetMap сейчас не ответили.");
-    }
+    jobs.push(
+      loadPlaces(city, places)
+        .then((rows) => {
+          events.push(...rows);
+        })
+        .catch(() => {
+          notes.push("Площадки OpenStreetMap сейчас не ответили.");
+        }),
+    );
   }
 
-  const filtered = events.filter((event) => {
+  if (spontanno.length) {
+    jobs.push(
+      loadKassir(city.id, query)
+        .then((rows) => {
+          events.push(...rows.filter((event) => wanted.includes(event.sub)));
+        })
+        .catch(() => {
+          notes.push("Афиша Kassir сейчас не ответила.");
+        }),
+    );
+  }
+
+  if (city.id === "vladivostok" && spontanno.length) {
+    jobs.push(
+      loadVlAfisha(query)
+        .then((rows) => {
+          events.push(...rows.filter((event) => wanted.includes(event.sub)));
+        })
+        .catch(() => {
+          notes.push("Афиша VL.ru сейчас не ответила.");
+        }),
+    );
+  }
+
+  await Promise.all(jobs);
+
+  const filtered = dedupeEvents(events).filter((event) => {
     if (query.freeOnly && !event.free) return false;
     if (query.query) {
       const hay = `${event.title} ${event.venue} ${event.summary}`.toLowerCase();
@@ -88,31 +128,51 @@ export async function loadEvents(query: EventQuery): Promise<{ events: DayEvent[
   return { events: filtered, note, city };
 }
 
-async function loadSpontanno(cityName: string, query: EventQuery, categories: string[]): Promise<DayEvent[]> {
+async function loadSpontanno(
+  cityName: string,
+  query: EventQuery,
+  categories: string[],
+): Promise<{ events: DayEvent[]; partial: boolean }> {
   const events: DayEvent[] = [];
-  const chunks: string[][] = [];
-  if (!categories.length) chunks.push([]);
-  for (let index = 0; index < categories.length; index += 5) chunks.push(categories.slice(index, index + 5));
-  for (const chunk of chunks) {
-    let cursor: string | undefined;
-    for (let page = 0; page < 2; page += 1) {
-      const args: Record<string, unknown> = {
-        city: cityName,
-        when: query.when,
-        limit: 20,
-      };
-      if (chunk.length) args.categories = chunk;
-      if (query.freeOnly) args.free_only = true;
-      if (query.query) args.query = query.query;
-      if (cursor) args.cursor = cursor;
-      const payload = await callSpontanno("search_events", args);
-      const batch = Array.isArray(payload.events) ? payload.events : [];
-      for (const item of batch) events.push(fromSpontanno(item as Record<string, unknown>));
-      cursor = typeof payload.next_cursor === "string" ? payload.next_cursor : undefined;
-      if (!cursor || batch.length === 0) break;
+  const pending = categories.length ? [...categories] : [""];
+  const started = Date.now();
+  let partial = false;
+
+  async function worker() {
+    while (pending.length) {
+      if (Date.now() - started > 20000) {
+        partial = true;
+        return;
+      }
+      const category = pending.shift();
+      if (category == null) return;
+      let cursor: string | undefined;
+      for (let page = 0; page < 12; page += 1) {
+        if (Date.now() - started > 20000) {
+          partial = true;
+          return;
+        }
+        const args: Record<string, unknown> = {
+          city: cityName,
+          when: query.when,
+          limit: 20,
+        };
+        if (category) args.categories = [category];
+        if (query.freeOnly) args.free_only = true;
+        if (query.query) args.query = query.query;
+        if (cursor) args.cursor = cursor;
+        const payload = await callSpontanno("search_events", args);
+        const batch = Array.isArray(payload.events) ? payload.events : [];
+        for (const item of batch) events.push(fromSpontanno(item as Record<string, unknown>));
+        cursor = typeof payload.next_cursor === "string" ? payload.next_cursor : undefined;
+        if (!cursor || batch.length === 0) break;
+        if (page === 11) partial = true;
+      }
     }
   }
-  return events;
+
+  await Promise.all([worker(), worker(), worker(), worker()]);
+  return { events, partial };
 }
 
 async function callSpontanno(name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -180,7 +240,7 @@ async function loadMeetings(city: { lat: number; lon: number; name: string }, wh
   url.searchParams.set("radius_km", "30");
   url.searchParams.set("fellowship", "NA");
   url.searchParams.set("day", String(day));
-  url.searchParams.set("limit", "40");
+  url.searchParams.set("limit", "200");
   const response = await outboundFetch(url.toString(), { timeoutMs: 18000, headers: { accept: "application/json" } });
   if (!response.ok) throw new Error("reachout");
   const body = (await response.json()) as { data?: Array<Record<string, unknown>> };
@@ -266,6 +326,195 @@ async function loadPlaces(city: { lat: number; lon: number }, subs: string[]): P
         kind: "place" as const,
       };
     });
+}
+
+const KASSIR_HOSTS: Record<string, string> = {
+  moscow: "msk",
+  spb: "spb",
+  ekb: "ekb",
+  kzn: "kzn",
+  nnv: "nn",
+  nsk: "nsk",
+  rostov: "rnd",
+  perm: "perm",
+  krd: "krd",
+  kaliningrad: "kgd",
+  voronezh: "vrn",
+  vladivostok: "vl",
+};
+
+async function loadKassir(cityId: string, query: EventQuery): Promise<DayEvent[]> {
+  const host = KASSIR_HOSTS[cityId];
+  if (!host) return [];
+  const response = await outboundFetch(`https://${host}.kassir.ru/`, {
+    timeoutMs: 18000,
+    headers: { accept: "text/html", "user-agent": "Mozilla/5.0" },
+  });
+  if (!response.ok) throw new Error("kassir");
+  const finalHost = hostOf(response.url);
+  if (finalHost && finalHost !== `${host}.kassir.ru`) return [];
+  const day = localDay(cityId, query.when);
+  const html = await response.text();
+  const events: DayEvent[] = [];
+  for (const item of jsonLdEvents(html)) {
+    const start = String(item.startDate || "");
+    if (!start.startsWith(day)) continue;
+    const location = item.location && typeof item.location === "object" ? (item.location as Record<string, unknown>) : {};
+    const offer = item.offers && typeof item.offers === "object" ? (item.offers as Record<string, unknown>) : {};
+    const priceValue = typeof offer.price === "number" ? offer.price : Number(offer.price);
+    const free = priceValue === 0;
+    const sub = kassirSub(String(item.url || ""));
+    const place = placeOf(sub);
+    const clock = start.includes("T") ? start.slice(11, 16) : "";
+    events.push({
+      id: `ks-${String(item.url || item.name)}`,
+      title: String(item.name || "Событие"),
+      when: clock || "время не указано",
+      startsAt: clock || null,
+      venue: String(location.name || "Место не указано"),
+      address: String(location.address || "").replace(/\s+/g, " ").trim(),
+      lat: null,
+      lon: null,
+      price: Number.isFinite(priceValue) ? (free ? "Бесплатно" : `от ${priceValue} ₽`) : "Цена не указана",
+      free,
+      summary: String(item.description || "Билеты и время указаны на странице Kassir."),
+      worth: worthText(free, Number.isFinite(priceValue) ? `от ${priceValue} ₽` : undefined, false),
+      url: String(item.url || `https://${host}.kassir.ru/`),
+      source: "Kassir",
+      lane: place.lane,
+      group: place.group,
+      sub,
+      kind: "event",
+    });
+  }
+  return events;
+}
+
+async function loadVlAfisha(query: EventQuery): Promise<DayEvent[]> {
+  let response: Response | null = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      response = await outboundFetch("https://www.vl.ru/afisha/vladivostok", {
+        timeoutMs: 18000,
+        headers: { accept: "text/html", "user-agent": "Mozilla/5.0" },
+      });
+      if (response.ok) break;
+    } catch {
+      response = null;
+    }
+  }
+  if (!response?.ok) throw new Error("vl");
+  const day = localDay("vladivostok", query.when);
+  const html = await response.text();
+  const events: DayEvent[] = [];
+  for (const item of jsonLdEvents(html)) {
+    const start = String(item.startDate || "").slice(0, 10);
+    const end = String(item.endDate || start).slice(0, 10);
+    if (!start || day < start || day > end) continue;
+    const location = item.location && typeof item.location === "object" ? (item.location as Record<string, unknown>) : {};
+    const sub = vlSub(String(item.name || ""), String(item["@type"] || ""));
+    const place = placeOf(sub);
+    events.push({
+      id: `vl-${String(item.name)}-${start}`,
+      title: String(item.name || "Событие"),
+      when: start === day ? (query.when === "today" ? "сегодня в афише" : "завтра в афише") : "идёт в эти дни",
+      startsAt: null,
+      venue: String(location.name || "Место не указано"),
+      address: String(location.address || ""),
+      lat: null,
+      lon: null,
+      price: "Цена не указана",
+      free: false,
+      summary: String(item.description || "Описание и время лучше открыть на странице площадки."),
+      worth: "Время и цену VL.ru в этой карточке не указал. Их лучше сверить на странице площадки.",
+      url: String(location.url || "https://www.vl.ru/afisha/vladivostok"),
+      source: "VL.ru",
+      lane: place.lane,
+      group: place.group,
+      sub,
+      kind: "event",
+    });
+  }
+  return events;
+}
+
+function jsonLdEvents(html: string): Array<Record<string, unknown>> {
+  const events: Array<Record<string, unknown>> = [];
+  const blocks = html.matchAll(/<script[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/gi);
+  for (const block of blocks) {
+    try {
+      collectEvents(JSON.parse(block[1]), events);
+    } catch {
+      // Skip a broken block and keep the rest of the page.
+    }
+  }
+  return events;
+}
+
+function collectEvents(value: unknown, events: Array<Record<string, unknown>>) {
+  if (Array.isArray(value)) {
+    for (const item of value) collectEvents(item, events);
+    return;
+  }
+  if (!value || typeof value !== "object") return;
+  const item = value as Record<string, unknown>;
+  if (Array.isArray(item["@graph"])) collectEvents(item["@graph"], events);
+  const type = item["@type"];
+  if (type === "Event" || (Array.isArray(type) && type.includes("Event"))) events.push(item);
+}
+
+function kassirSub(url: string): string {
+  if (url.includes("/koncert")) return "music";
+  if (url.includes("/teatr")) return "theatre";
+  if (url.includes("/detyam")) return "kids";
+  if (url.includes("/sport")) return "sport";
+  if (url.includes("/vystav") || url.includes("/muzey")) return "exhibition";
+  if (url.includes("/cirk") || url.includes("/shou")) return "circus";
+  if (url.includes("/stand")) return "standup";
+  return "other";
+}
+
+function vlSub(title: string, type: string): string {
+  const hay = `${title} ${type}`.toLowerCase();
+  if (hay.includes("концерт") || hay.includes("music")) return "music";
+  if (hay.includes("спектакл") || hay.includes("театр")) return "theatre";
+  if (hay.includes("выстав")) return "exhibition";
+  if (hay.includes("мастер")) return "workshop";
+  if (hay.includes("дет") || hay.includes("ёлк") || hay.includes("елк")) return "kids";
+  if (hay.includes("фитнес") || hay.includes("спорт")) return "sport";
+  return "other";
+}
+
+function localDay(cityId: string, when: "today" | "tomorrow"): string {
+  const city = cityById(cityId);
+  const offsetHours = Math.round(city.lon / 15);
+  const now = new Date(Date.now() + offsetHours * 3600 * 1000 + (when === "tomorrow" ? 86400000 : 0));
+  return now.toISOString().slice(0, 10);
+}
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return "";
+  }
+}
+
+function dedupeEvents(events: DayEvent[]): DayEvent[] {
+  const seen = new Set<string>();
+  const unique: DayEvent[] = [];
+  for (const event of events) {
+    const key = [
+      event.kind,
+      event.title.trim().toLowerCase().replace(/ё/g, "е"),
+      event.when,
+      (event.address || event.venue).trim().toLowerCase(),
+    ].join("|");
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(event);
+  }
+  return unique;
 }
 
 function placeOf(sub: string): { lane: string; group: string } {
