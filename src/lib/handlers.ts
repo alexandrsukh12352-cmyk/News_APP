@@ -38,6 +38,7 @@ import { limitResponse, takeLimit } from "./limit";
 import { assertPublicUrl } from "./net";
 import { buildCards, refreshFeeds, translatePending } from "./pipeline";
 import { loadEvents } from "./events";
+import { mapConfigResponse, mapTileResponse } from "./map-tiles";
 import { updatesForWatch, watchTokens } from "./saved";
 import { searchNews, searchScience } from "./research";
 import { hideCard, restoreCard } from "./taste";
@@ -64,6 +65,8 @@ export async function handleApi(request: Request): Promise<Response> {
 
   if (path === "/api/feed" && request.method === "GET") return feed(url);
   if (path === "/api/events" && request.method === "GET") return eventsGet(url);
+  if (path === "/api/map-config" && request.method === "GET") return mapConfigResponse();
+  if (path === "/api/map-tile" && request.method === "GET") return mapTileResponse(url);
   if (path === "/api/refresh" && request.method === "POST") return refresh(url);
   if (path === "/api/translate" && request.method === "POST") return translate();
   if (path === "/api/settings" && request.method === "GET") return settingsGet();

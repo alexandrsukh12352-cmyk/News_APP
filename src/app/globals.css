@@ -773,13 +773,45 @@ body:has(.desktop-titlebar) nextjs-portal {
   flex: 1;
 }
 
+.event-map-wrap {
+  position: relative;
+  margin: 0 16px 10px;
+}
+
 .event-map {
   height: 240px;
-  margin: 0 16px 10px;
   border-radius: 18px;
   overflow: hidden;
   border: 1px solid rgba(255, 255, 255, 0.75);
   z-index: 0;
+}
+
+.map-yandex-logo {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  z-index: 500;
+  line-height: 0;
+}
+
+.map-yandex-logo img {
+  display: block;
+  height: 36px;
+  width: auto;
+}
+
+.map-yandex-open {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  z-index: 500;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: rgba(255, 252, 248, 0.92);
+  color: #3d322b;
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: none;
 }
 
 .event-map .leaflet-container {
