@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Settings } from "lucide-react";
 import { EventMap } from "@/components/event-map";
 import { EVENT_CITIES, EVENT_TREE, cityById } from "@/lib/event-tree";
 import { applyEventFilters } from "@/lib/event-filter";
@@ -8,7 +9,7 @@ import type { DayEvent } from "@/lib/events";
 
 const PAGE = 24;
 
-export function EventsPane() {
+export function EventsPane({ onSettings }: { onSettings: () => void }) {
   const [city, setCity] = useState("moscow");
   const [when, setWhen] = useState<"today" | "tomorrow">("today");
   const [lane, setLane] = useState<string | null>(null);
@@ -81,6 +82,9 @@ export function EventsPane() {
   return (
     <div className="events-pane">
       <header className="topbar">
+        <button className="icon-btn topbar-settings" onClick={onSettings} aria-label="Настройки">
+          <Settings size={18} />
+        </button>
         <div className="brand">
           <strong>Афиша</strong>
           <span className="event-count">
@@ -182,6 +186,7 @@ export function EventsPane() {
         </div>
       ) : null}
 
+      <div className="events-stage">
       <EventMap
         lat={selectedCity.lat}
         lon={selectedCity.lon}
@@ -190,6 +195,7 @@ export function EventsPane() {
         selectedId={picked?.id ?? null}
       />
 
+      <div className="events-side">
       {picked ? (
         <article className="event-card picked">
           <div className="event-picked-head">
@@ -263,6 +269,8 @@ export function EventsPane() {
           </a>
           .
         </p>
+      </div>
+      </div>
       </div>
     </div>
   );

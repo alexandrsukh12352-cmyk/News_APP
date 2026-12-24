@@ -137,7 +137,7 @@ async function runRefresh(scope: RefreshScope): Promise<RefreshResult> {
     await upsertArticle(article);
   }
 
-  await fillMissingImages(4);
+  void fillMissingImages(8);
 
   return { added, sources: report, translated: 0 };
 }

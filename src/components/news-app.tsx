@@ -254,6 +254,7 @@ export function NewsApp() {
   const holdTimer = useRef<number | null>(null);
   const held = useRef(false);
   const collecting = useRef(false);
+  const translateReload = useRef(0);
   const queryRef = useRef("");
   const cardsRef = useRef<ClusterCard[]>([]);
   const hasMoreRef = useRef(false);
@@ -302,6 +303,7 @@ export function NewsApp() {
       setHasMore(Boolean(data.hasMore));
       setLoadedQuery(queryRef.current);
       setError("");
+      writeFeedCache(queryRef.current, data.cards, Boolean(data.hasMore));
       if (data.needsRefresh && !collecting.current) {
         collecting.current = true;
         setLoading(true);
@@ -346,6 +348,15 @@ export function NewsApp() {
 
   useEffect(() => {
     let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (cancelled) return;
+      const cached = readFeedCache(query);
+      if (!cached) return;
+      setCards(cached.cards);
+      setHasMore(cached.hasMore);
+      setLoadedQuery(query);
+      setLoading(false);
+    });
     fetch(`/api/feed?${query}&limit=24`)
       .then(async (response) => {
         const data = await readJson<{
@@ -362,6 +373,7 @@ export function NewsApp() {
           setHasMore(Boolean(data.hasMore));
           setLoadedQuery(query);
           setError("");
+          writeFeedCache(query, data.cards, Boolean(data.hasMore));
           if (data.needsRefresh && !collecting.current) {
             collecting.current = true;
             setLoading(true);
@@ -393,6 +405,38 @@ export function NewsApp() {
   }, [query]);
 
   useEffect(() => {
+    const day = new Date().toISOString().slice(0, 10);
+    const cacheKey = `svodka-events:moscow:today:${day}`;
+    if (sessionStorage.getItem(cacheKey)) return;
+    const timer = window.setTimeout(() => {
+      void fetch("/api/events?city=moscow&when=today&stream=1")
+        .then(async (response) => {
+          if (!response.ok || !response.body) return;
+          const reader = response.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = "";
+          let last: { events?: unknown; note?: string; type?: string } | null = null;
+          while (true) {
+            const chunk = await reader.read();
+            if (chunk.done) break;
+            buffer += decoder.decode(chunk.value, { stream: true });
+            const lines = buffer.split("\n");
+            buffer = lines.pop() || "";
+            for (const line of lines) {
+              if (!line.trim()) continue;
+              last = JSON.parse(line) as { events?: unknown; note?: string; type?: string };
+            }
+          }
+          if (last?.type === "done" && Array.isArray(last.events)) {
+            sessionStorage.setItem(cacheKey, JSON.stringify({ at: Date.now(), events: last.events, note: last.note || "" }));
+          }
+        })
+        .catch(() => undefined);
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
     const node = feedRef.current;
     if (!node || loading || !hasMore) return;
     if (node.scrollHeight <= node.clientHeight + 40) {
@@ -420,7 +464,12 @@ export function NewsApp() {
           if (!stop) setStatus(data.error || "Перевод новостей не получился.");
           break;
         }
-        if ((data.translated || 0) > 0) await loadFeed();
+        if ((data.translated || 0) > 0) {
+          window.clearTimeout(translateReload.current);
+          translateReload.current = window.setTimeout(() => {
+            void loadFeed();
+          }, 1600);
+        }
         if (!data.pending || (data.translated || 0) === 0) {
           if (!stop && !data.pending) setStatus("Иностранные новости переведены на русский.");
           break;
@@ -432,6 +481,7 @@ export function NewsApp() {
     });
     return () => {
       stop = true;
+      window.clearTimeout(translateReload.current);
     };
     // Translation should restart when a key appears, not on every filter change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -643,10 +693,48 @@ export function NewsApp() {
   return (
     <div className="news-shell">
       <DesktopChrome />
+      <aside className="desktop-rail">
+        <div className="rail-brand">
+          <strong>Сводка</strong>
+          <span>новости, афиша и чат</span>
+        </div>
+        <nav className="rail-nav" aria-label="Разделы компьютера">
+          <button
+            className={tab === "feed" ? "rail-link active" : "rail-link"}
+            onClick={() => {
+              setTab("feed");
+              void loadFeed();
+            }}
+          >
+            Лента
+            <small>материалы изданий</small>
+          </button>
+          <button className={tab === "events" ? "rail-link active" : "rail-link"} onClick={() => setTab("events")}>
+            Афиша
+            <small>куда прийти сегодня</small>
+          </button>
+          <button className={tab === "chat" ? "rail-link active" : "rail-link"} onClick={() => setTab("chat")}>
+            Чат
+            <small>разбор и поиск</small>
+          </button>
+        </nav>
+        <button
+          className="rail-settings"
+          onClick={() => {
+            setSettingsOpen(true);
+            void fetch("/api/settings")
+              .then((response) => readJson<PublicSettings>(response))
+              .then((data) => setSettings(data))
+              .catch(() => undefined);
+          }}
+        >
+          Настройки
+        </button>
+      </aside>
       {tab === "feed" && !settingsOpen ? (
       <header className="topbar">
         <button
-          className="icon-btn"
+          className="icon-btn topbar-settings"
           onClick={() => {
             setSettingsOpen(true);
             void fetch("/api/settings")
@@ -661,9 +749,13 @@ export function NewsApp() {
         <button className="icon-btn" onClick={() => void runAiButton()} aria-label="Действие ИИ">
           <Sparkles size={18} />
         </button>
-        <div className="brand">
+        <div className="brand topbar-brand">
           <strong>Сводка</strong>
           <span>новости выбранных изданий</span>
+        </div>
+        <div className="desktop-page-title">
+          <strong>Лента</strong>
+          <span>материалы выбранных изданий</span>
         </div>
         <div className="top-actions">
           <button
@@ -949,7 +1041,7 @@ export function NewsApp() {
             {filters.view !== "watch" ? (loadedQuery === query ? cards : []).map((card) => (
               <article
                 key={card.id}
-                className="news-card"
+                className={safeImageUrl(card.imageUrl) ? "news-card" : "news-card no-photo"}
                 onPointerDown={() => onPointerDown(card)}
                 onPointerUp={() => onPointerUp(card)}
                 onPointerLeave={() => {
@@ -1031,6 +1123,7 @@ export function NewsApp() {
                   <p>
                     {card.sources.map((source) => source.name).join(" · ")} · {formatTime(card.publishedAt)}
                   </p>
+                  {card.summary ? <p className="card-summary">{card.summary}</p> : null}
                 </div>
               </article>
             )) : null}
@@ -1041,7 +1134,17 @@ export function NewsApp() {
       </div>
       </div>
 
-      {tab === "events" ? <EventsPane /> : null}
+      {tab === "events" ? (
+        <EventsPane
+          onSettings={() => {
+            setSettingsOpen(true);
+            void fetch("/api/settings")
+              .then((response) => readJson<PublicSettings>(response))
+              .then((data) => setSettings(data))
+              .catch(() => undefined);
+          }}
+        />
+      ) : null}
 
       {tab === "chat" ? (
         <ChatDock
@@ -1464,6 +1567,36 @@ export function NewsApp() {
   );
 }
 
+function readFeedCache(query: string): { cards: ClusterCard[]; hasMore: boolean } | null {
+  const key = `svodka-feed:${query}`;
+  for (const store of [sessionStorage, localStorage]) {
+    try {
+      const raw = store.getItem(key);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw) as { at?: number; cards?: ClusterCard[]; hasMore?: boolean };
+      if (!parsed.at || Date.now() - parsed.at > 30 * 60 * 1000 || !Array.isArray(parsed.cards)) continue;
+      return { cards: parsed.cards, hasMore: Boolean(parsed.hasMore) };
+    } catch {
+      // A broken cache entry should not block the next store.
+    }
+  }
+  return null;
+}
+
+function writeFeedCache(query: string, cards: ClusterCard[], hasMore: boolean) {
+  const payload = JSON.stringify({ at: Date.now(), cards, hasMore });
+  try {
+    sessionStorage.setItem(`svodka-feed:${query}`, payload);
+  } catch {
+    // A full session store should not block the feed.
+  }
+  try {
+    localStorage.setItem(`svodka-feed:${query}`, payload);
+  } catch {
+    // A full local store should not block the feed.
+  }
+}
+
 function refreshScopeOf(query: string): "all" | "interests" | "platforms" {
   if (query.includes("lane=platforms")) return "platforms";
   if (query.includes("shelf=interests")) return "interests";
@@ -1634,16 +1767,20 @@ function SettingsPanel({
       <div className="settings-card">
         <div className="settings-head">
           <h2>Настройки</h2>
-          <button className="icon-btn" onClick={onClose} aria-label="Закрыть настройки">
+          <button className="icon-btn settings-close" onClick={onClose} aria-label="Закрыть настройки">
             ×
           </button>
         </div>
         {typeof window !== "undefined" &&
         !(window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.() ? (
-          <p className="muted">
+          <p className="apk-download">
             Android:{" "}
             <a href="/Svodka.apk" download="Svodka.apk">
-              скачать файл Сводка.apk
+              скачать Сводка.apk
+            </a>
+            . На GitHub файл лежит в{" "}
+            <a href="https://github.com/alexandrsukh12352-cmyk/News_APP/blob/main/public/Svodka.apk">
+              News_APP/public/Svodka.apk
             </a>
             . Откройте его на телефоне и разрешите установку.
           </p>
@@ -1770,7 +1907,7 @@ function SettingsPanel({
         {error ? <p className="error">{error}</p> : null}
         {saved ? <p className="muted">Сохранено</p> : null}
         <div className="filter-actions">
-          <Button variant="outline" className="round-btn" onClick={onClose}>
+          <Button variant="outline" className="round-btn settings-cancel" onClick={onClose}>
             Закрыть
           </Button>
           <Button className="round-btn" onClick={() => void save()}>

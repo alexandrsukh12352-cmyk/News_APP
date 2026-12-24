@@ -1,11 +1,16 @@
 import type { Metadata } from "next";
-import { Manrope } from "next/font/google";
+import { Literata, Manrope } from "next/font/google";
 import { PwaRegister } from "@/components/pwa-register";
 import "./globals.css";
 
 const manrope = Manrope({
   subsets: ["latin", "cyrillic"],
   variable: "--font-sans",
+});
+
+const literata = Literata({
+  subsets: ["latin", "cyrillic"],
+  variable: "--font-serif",
 });
 
 export const metadata: Metadata = {
@@ -21,7 +26,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="ru" className={`${manrope.variable} h-full antialiased`}>
+    <html lang="ru" className={`${manrope.variable} ${literata.variable} h-full antialiased`}>
       <body className="min-h-full">
         <PwaRegister />
         {children}
