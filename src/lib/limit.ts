@@ -18,7 +18,7 @@ export async function takeLimit(name: string, max: number, windowMs: number): Pr
   await ensureTable();
   const now = Date.now();
   const cutoff = now - windowMs;
-  await sql("delete from rate_hits where hit_at < $1", [cutoff]);
+  await sql("delete from rate_hits where name = $1 and hit_at < $2", [name, cutoff]);
   const rows = await sql<{ n: string }>(
     "select count(*)::text as n from rate_hits where name = $1 and hit_at >= $2",
     [name, cutoff],

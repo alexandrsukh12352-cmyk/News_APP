@@ -118,6 +118,8 @@ export interface ArticleRecord {
   viewed: boolean;
   originHint: string | null;
   fetchedBody: boolean;
+  /** Raised when text extraction changes, so old bodies are fetched and translated again. */
+  textVersion?: number;
 }
 
 export interface ClusterCard {
@@ -206,6 +208,7 @@ export interface PublicSettings {
   refreshMinutes: number;
   attentionEnabled: boolean;
   learnHidden: boolean;
+  tiredWords: string[];
   hidden: { id: string; title: string }[];
   sources: SourceDef[];
 }

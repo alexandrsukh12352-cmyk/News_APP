@@ -7,15 +7,19 @@ import { looksLikeOpinion } from "./saved";
 import {
   listArticles,
   listSources,
+  getSetting,
+  pruneArticles,
   publicSettings,
   secretKey,
+  setSetting,
   upsertArticle,
 } from "./db";
 import { safeImageUrl } from "./image-url";
 import { loadFeed } from "./rss";
 import { detectLanguage, hashId } from "./text";
 import { translateToRussian } from "./ai";
-import { hiddenIds, learnHiddenEnabled, looksMuted, muteTags, muteTokens } from "./taste";
+import { buildMuteModel, isMuted, stemShare } from "./mute";
+import { hiddenStories, learnHiddenEnabled } from "./taste";
 import type { ArticleRecord, ClusterCard, FeedFilters, InterestId, SourceDef } from "./types";
 
 let refreshing: Promise<RefreshResult> | null = null;
@@ -41,6 +45,15 @@ export async function refreshFeeds(scope: RefreshScope = "all"): Promise<Refresh
   return refreshing;
 }
 
+const KEEP_DAYS = 21;
+
+/** True when the shelf was last collected longer ago than the refresh interval, e.g. on the first open of the day. */
+export async function feedIsStale(scope: RefreshScope): Promise<boolean> {
+  const last = Number((await getSetting(`lastRefresh:${scope}`)) || "0");
+  const minutes = Number((await getSetting("refreshMinutes")) || "20") || 20;
+  return Date.now() - last > minutes * 60_000;
+}
+
 async function runRefresh(scope: RefreshScope): Promise<RefreshResult> {
   const sources = (await listSources()).filter((source) => {
     if (!source.enabled) return false;
@@ -48,6 +61,11 @@ async function runRefresh(scope: RefreshScope): Promise<RefreshResult> {
     if (scope === "platforms") return source.shelf === "platform";
     return true;
   });
+  const now = String(Date.now());
+  for (const name of scope === "all" ? ["all", "interests", "platforms"] : [scope]) {
+    await setSetting(`lastRefresh:${name}`, now);
+  }
+  await pruneArticles(KEEP_DAYS);
   const settings = await publicSettings();
   const existing = new Map((await listArticles()).map((article) => [article.id, article]));
   const report: RefreshResult["sources"] = [];
@@ -250,13 +268,20 @@ export async function buildCards(filters: FeedFilters): Promise<ClusterCard[]> {
   const sourceMap = new Map((await listSources()).map((source) => [source.id, source]));
   const shelf = filters.shelf === "interests" ? "interests" : "news";
   const lane = filters.lane === "platforms" ? "platforms" : "main";
+  const attentionEnabled = (await getSetting("attentionEnabled")) !== "0";
   const savedView = filters.view === "bookmarks" || filters.view === "digest";
   const articles = (await listArticles()).filter((article) => {
     if (filters.view !== "bookmarks" && !inRecency(article.publishedAt, filters)) return false;
     if (filters.sources.length && !filters.sources.includes(article.sourceId)) return false;
     const source = sourceMap.get(article.sourceId);
     const title = article.titleRu || article.title;
-    const text = `${title} ${article.summaryRu || article.summary}`;
+    // Marks follow the current rules and the translated text, not what was stored on arrival.
+    const marks = classify(`${title} ${article.summaryRu || article.summary}`);
+    article.topics = marks.topics;
+    article.countries = marks.countries;
+    article.modes = marks.modes;
+    article.tags = marks.tags;
+    article.attention = attentionEnabled && marks.attention;
     const interestMarks = classifyInterests(title, source?.interests || []);
     const shelfName = sourceShelf(source);
     if (filters.view === "bookmarks") {
@@ -290,7 +315,6 @@ export async function buildCards(filters: FeedFilters): Promise<ClusterCard[]> {
     if (!savedView && shelf === "news" && filters.topics.length && !article.topics.some((topic) => filters.topics.includes(topic))) {
       return false;
     }
-    const marks = classify(text);
     if (!savedView && shelf === "news" && filters.tags.length && !marks.tags.some((tag) => filters.tags.includes(tag))) {
       return false;
     }
@@ -318,12 +342,14 @@ export async function buildCards(filters: FeedFilters): Promise<ClusterCard[]> {
   }
 
   const cards: ClusterCard[] = [];
-  const hidden = new Set(await hiddenIds());
-  const learning = await learnHiddenEnabled();
-  const muted = learning ? await muteTokens() : {};
-  const mutedTags = learning ? await muteTags() : {};
+  const stories = await hiddenStories();
+  const hidden = new Set(stories.map((story) => story.id));
+  const learning = stories.length > 0 && filters.view !== "bookmarks" && (await learnHiddenEnabled());
+  const mute = learning ? buildMuteModel(stories) : null;
+  const share = learning ? stemShare(articles.map((article) => article.titleRu || article.title)) : undefined;
   for (const [id, members] of groups) {
-    if (hidden.has(id)) continue;
+    // A cluster gets a new id when an earlier publication arrives, so members are checked too.
+    if (hidden.has(id) || members.some((item) => hidden.has(item.id))) continue;
     const sorted = [...members].sort(
       (a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime(),
     );
@@ -333,7 +359,7 @@ export async function buildCards(filters: FeedFilters): Promise<ClusterCard[]> {
     if (filters.unreadOnly && viewed) continue;
     if (filters.multiOnly && !multiSource) continue;
     if (filters.attentionOnly && !members.some((item) => item.attention)) continue;
-    const leadText = `${lead.titleRu || lead.title} ${lead.summaryRu || lead.summary}`;
+    if (mute && isMuted(lead.titleRu || lead.title, mute, share)) continue;
     const interests = [
       ...new Set(
         members.flatMap((item) => {
@@ -345,12 +371,9 @@ export async function buildCards(filters: FeedFilters): Promise<ClusterCard[]> {
     const tagRank = ["theory", "ai", "space", "medicine", "physics", "biology", "industry", "engineering"];
     const tags = [
       ...new Set(
-        members.flatMap(
-          (item) => classify(`${item.titleRu || item.title} ${item.summaryRu || item.summary}`).tags,
-        ),
+        members.flatMap((item) => item.tags || []),
       ),
     ].sort((a, b) => tagRank.indexOf(a) - tagRank.indexOf(b));
-    if (learning && looksMuted(leadText, muted, tags, mutedTags)) continue;
     const sources = [
       ...new Map(members.map((item) => [item.sourceId, { id: item.sourceId, name: item.sourceName }])).values(),
     ];
@@ -378,22 +401,31 @@ export async function buildCards(filters: FeedFilters): Promise<ClusterCard[]> {
     });
   }
 
-  if (filters.view === "digest") {
-    const picked = cards.filter((card) => card.attention || card.multiSource);
-    const next = (picked.length ? picked : [...cards]).slice(0, 16);
-    cards.length = 0;
-    cards.push(...next);
+  const newestFirst = (a: ClusterCard, b: ClusterCard) =>
+    new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime();
+  if (filters.sort === "important" || filters.view === "digest") {
+    const now = Date.now();
+    const scores = new Map(cards.map((card) => [card.id, importance(card, now)]));
+    cards.sort((a, b) => (scores.get(b.id) || 0) - (scores.get(a.id) || 0) || newestFirst(a, b));
+  } else {
+    cards.sort(newestFirst);
   }
 
-  cards.sort((a, b) => {
-    if (filters.sort === "important") {
-      const score = (card: ClusterCard) =>
-        (card.attention ? 4 : 0) + (card.multiSource ? 3 : 0) + (card.viewed ? 0 : 1);
-      const diff = score(b) - score(a);
-      if (diff) return diff;
-    }
-    return new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime();
-  });
-
+  if (filters.view === "digest") {
+    const picked = cards.filter((card) => card.attention || card.multiSource);
+    return (picked.length ? picked : cards).slice(0, 16);
+  }
   return cards;
+}
+
+/** Coverage matters most, then urgency; a story loses a point every six hours. */
+export function importance(card: ClusterCard, now: number): number {
+  const hours = Math.max(0, (now - new Date(card.publishedAt).getTime()) / 3_600_000);
+  return (
+    Math.min(card.sources.length - 1, 5) * 2 +
+    (card.attention ? 3 : 0) +
+    (card.viewed ? 0 : 1) -
+    (card.opinion ? 2 : 0) -
+    hours / 6
+  );
 }

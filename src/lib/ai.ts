@@ -1,5 +1,6 @@
 import { publicSettings, secretKey } from "./db";
 import { assertPublicUrl, outboundFetch } from "./net";
+import { toParagraphs } from "./text";
 import type { Complexity, ProviderId, TokenUsage } from "./types";
 
 export class MissingKeyError extends Error {
@@ -114,6 +115,7 @@ export async function completeChat(options: {
   messages: { role: "user" | "assistant"; content: string }[];
   complexity?: Complexity;
   model?: string;
+  maxTokens?: number;
 }): Promise<string> {
   return (await completeChatResult(options)).text;
 }
@@ -123,6 +125,7 @@ export async function completeChatResult(options: {
   messages: { role: "user" | "assistant"; content: string }[];
   complexity?: Complexity;
   model?: string;
+  maxTokens?: number;
 }): Promise<{ text: string; usage: TokenUsage; model: string }> {
   const settings = await publicSettings();
   const key = cleanKey(await secretKey());
@@ -132,7 +135,8 @@ export async function completeChatResult(options: {
   const temperature =
     options.complexity === "brief" ? 0.2 : options.complexity === "deep" ? 0.4 : 0.3;
   const maxTokens =
-    options.complexity === "brief" ? 500 : options.complexity === "deep" ? 2200 : 1200;
+    options.maxTokens ??
+    (options.complexity === "brief" ? 500 : options.complexity === "deep" ? 2200 : 1200);
   const promptGuess = estimateTokens(`${options.system}\n${options.messages.map((item) => item.content).join("\n")}`);
 
   if (provider === "anthropic") {
@@ -201,14 +205,34 @@ export async function completeChatResult(options: {
   };
 }
 
+const TRANSLATE_CHUNK = 2400;
+
+/** Whole paragraphs per request, so a long article is neither cut off nor merged into one block. */
+export function translationChunks(text: string): string[] {
+  const chunks: string[] = [];
+  for (const paragraph of toParagraphs(text)) {
+    const last = chunks.length - 1;
+    if (last >= 0 && chunks[last].length + paragraph.length < TRANSLATE_CHUNK) chunks[last] += `\n\n${paragraph}`;
+    else chunks.push(paragraph);
+  }
+  return chunks;
+}
+
 export async function translateToRussian(text: string): Promise<string> {
   if (!text.trim()) return text;
-  return completeChat({
-    complexity: "brief",
-    system:
-      "Ты переводчик новостного приложения. Переведи текст на русский язык. Сохрани имена, цифры и названия изданий. Не добавляй пояснений. Верни только перевод.",
-    messages: [{ role: "user", content: text.slice(0, 6000) }],
-  });
+  const parts = await Promise.all(
+    translationChunks(text).map((chunk) =>
+      completeChat({
+        complexity: "brief",
+        maxTokens: 400 + chunk.length,
+        system:
+          "Ты переводчик новостного приложения. Переведи текст на русский язык живым новостным языком, без кальки. Сохрани имена, цифры, названия изданий и деление на абзацы. Не сокращай, не добавляй пояснений. Верни только перевод.",
+        messages: [{ role: "user", content: chunk }],
+      }),
+    ),
+  );
+  if (parts.some((part) => !part)) throw new Error("Модель вернула пустой перевод.");
+  return parts.join("\n\n");
 }
 
 export const PROJECT_SYSTEM = `Ты помощник новостного приложения, а не общий чат-бот.

@@ -1,4 +1,6 @@
+import { buildMuteModel, tiredWords } from "./mute";
 import { DEFAULT_SOURCES } from "./sources";
+import { hiddenStories } from "./taste";
 import { isSealed, openSecret, sealSecret } from "./secret";
 import { sql } from "@/lib/sql";
 import type {
@@ -62,8 +64,6 @@ async function seed() {
     refreshMinutes: "20",
     attentionEnabled: "1",
     learnHidden: "1",
-    hiddenIds: "[]",
-    muteTokens: "{}",
   };
   for (const [key, value] of Object.entries(defaults)) {
     await sql("insert into settings (key, value) values ($1, $2) on conflict (key) do nothing", [
@@ -202,6 +202,16 @@ export async function listArticles(): Promise<ArticleRecord[]> {
   return rows.map((row) => JSON.parse(row.json) as ArticleRecord);
 }
 
+/** Every request reads the whole table, so old stories go. Bookmarked ones stay. */
+export async function pruneArticles(days: number) {
+  await ensureReady();
+  await sql(
+    `delete from articles where published_at < $1
+       and id not in (select card_id from bookmarks) and cluster_id not in (select card_id from bookmarks)`,
+    [new Date(Date.now() - days * 86_400_000).toISOString()],
+  );
+}
+
 export async function markViewed(ids: string[]) {
   for (const id of ids) {
     const article = await getArticle(id);
@@ -213,6 +223,7 @@ export async function markViewed(ids: string[]) {
 
 export async function publicSettings(): Promise<PublicSettings> {
   const key = (await getSetting("apiKey")) || envValue("NEWS_AI_API_KEY");
+  const stories = await hiddenStories();
   const provider = ((await getSetting("provider")) || "deepseek") as ProviderId;
   const storedModel = (await getSetting("model")) || "deepseek-flash";
   const model =
@@ -230,24 +241,10 @@ export async function publicSettings(): Promise<PublicSettings> {
     refreshMinutes: Number((await getSetting("refreshMinutes")) || "20"),
     attentionEnabled: (await getSetting("attentionEnabled")) !== "0",
     learnHidden: (await getSetting("learnHidden")) !== "0",
-    hidden: await hiddenCards(),
+    hidden: stories.slice(-30).reverse().map(({ id, title }) => ({ id, title })),
+    tiredWords: tiredWords(buildMuteModel(stories)),
     sources: await listSources(),
   };
-}
-
-async function hiddenCards(): Promise<{ id: string; title: string }[]> {
-  const raw = await getSetting("hiddenIds");
-  let ids: string[] = [];
-  try {
-    ids = raw ? (JSON.parse(raw) as string[]) : [];
-  } catch {
-    ids = [];
-  }
-  const hidden = [];
-  for (const id of ids.slice(-30).reverse()) {
-    hidden.push({ id, title: (await getSetting(`hiddenTitle:${id}`)) || "Скрытая новость" });
-  }
-  return hidden;
 }
 
 export async function secretKey(): Promise<string> {

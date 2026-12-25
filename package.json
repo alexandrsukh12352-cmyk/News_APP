@@ -10,6 +10,7 @@
     "build": "next build && node scripts/migrate.mjs",
     "start": "next start -H 127.0.0.1 -p 47821",
     "lint": "eslint",
+    "test": "esbuild tests/logic.test.ts --bundle --platform=node --format=esm --packages=external --log-level=warning --outfile=node_modules/.cache/logic.test.mjs && node node_modules/.cache/logic.test.mjs",
     "desktop": "node electron/dev.cjs",
     "dist:win": "next build && node scripts/prepare-standalone.mjs && electron-builder --win portable --x64",
     "build:mobile": "vite build --config vite.mobile.config.ts",

@@ -1,7 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Settings } from "lucide-react";
+import { Search, Settings, SlidersHorizontal, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import { EventMap } from "@/components/event-map";
 import { EVENT_CITIES, EVENT_TREE, cityById } from "@/lib/event-tree";
 import { applyEventFilters } from "@/lib/event-filter";
@@ -13,35 +15,43 @@ export function EventsPane({ onSettings }: { onSettings: () => void }) {
   const [city, setCity] = useState("moscow");
   const [when, setWhen] = useState<"today" | "tomorrow">("today");
   const [lane, setLane] = useState<string | null>(null);
-  const [group, setGroup] = useState<string | null>(null);
   const [sub, setSub] = useState<string | null>(null);
   const [freeOnly, setFreeOnly] = useState(false);
+  const [filterOpen, setFilterOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [events, setEvents] = useState<DayEvent[]>([]);
   const [note, setNote] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [picked, setPicked] = useState<DayEvent | null>(null);
-  const [pageState, setPageState] = useState({ key: "moscow|today||||false|", visible: PAGE });
+  const [pageState, setPageState] = useState({ key: "moscow|today|||false|", visible: PAGE });
   const listRef = useRef<HTMLDivElement>(null);
 
   const selectedCity = cityById(city);
   const laneDef = EVENT_TREE.find((item) => item.id === lane) || null;
-  const groupDef = laneDef?.groups.find((item) => item.id === group) || null;
+  const subDef = laneDef?.groups.flatMap((item) => item.subs).find((item) => item.id === sub) || null;
+  const chooseLane = (id: string | null) => {
+    setLane(id);
+    setSub(null);
+  };
+  const applied = [
+    laneDef ? { label: laneDef.label, clear: () => chooseLane(null) } : null,
+    subDef ? { label: subDef.label, clear: () => setSub(null) } : null,
+    freeOnly ? { label: "Бесплатно", clear: () => setFreeOnly(false) } : null,
+  ].filter((item) => item !== null);
   const shown = useMemo(
     () =>
       applyEventFilters(events, {
         city,
         when,
         lane: lane || undefined,
-        group: group || undefined,
         sub: sub || undefined,
         freeOnly,
         query: query.trim() || undefined,
       }),
-    [events, city, when, lane, group, sub, freeOnly, query],
+    [events, city, when, lane, sub, freeOnly, query],
   );
-  const filterKey = `${city}|${when}|${lane || ""}|${group || ""}|${sub || ""}|${freeOnly}|${query}`;
+  const filterKey = `${city}|${when}|${lane || ""}|${sub || ""}|${freeOnly}|${query}`;
   const visible = pageState.key === filterKey ? pageState.visible : PAGE;
   const pickEvent = useCallback((event: DayEvent | null) => {
     setPicked((current) => (event && current?.id === event.id ? null : event));
@@ -91,8 +101,9 @@ export function EventsPane({ onSettings }: { onSettings: () => void }) {
           </span>
         </div>
         <label className="event-city">
-          Город
+          <span>Город</span>
           <select
+            aria-label="Город"
             value={city}
             onChange={(event) => {
               setCity(event.target.value);
@@ -111,78 +122,110 @@ export function EventsPane({ onSettings }: { onSettings: () => void }) {
         </button>
       </header>
 
-      <div className="quick-row">
-        <button className={when === "today" ? "chip active" : "chip"} onClick={() => setWhen("today")}>
-          Сегодня
+      <div className="event-bar">
+        <label className="event-search">
+          <Search size={18} aria-hidden="true" />
+          <input
+            type="search"
+            value={query}
+            placeholder="Название, место"
+            aria-label="Поиск события"
+            onChange={(event) => setQuery(event.target.value)}
+          />
+        </label>
+        <button className="filter-btn" onClick={() => setFilterOpen(true)}>
+          <SlidersHorizontal size={16} />
+          Фильтр
+          {applied.length ? <span>{applied.length}</span> : null}
         </button>
-        <button className={when === "tomorrow" ? "chip active" : "chip"} onClick={() => setWhen("tomorrow")}>
-          Завтра
-        </button>
-        <button className={freeOnly ? "chip active" : "chip"} onClick={() => setFreeOnly((value) => !value)}>
-          Бесплатно
-        </button>
-        <input
-          className="event-search"
-          value={query}
-          placeholder="Поиск по названию"
-          onChange={(event) => setQuery(event.target.value)}
-        />
-      </div>
-
-      <div className="quick-row">
-        <button
-          className={!lane ? "chip active" : "chip"}
-          onClick={() => {
-            setLane(null);
-            setGroup(null);
-            setSub(null);
-          }}
-        >
-          Все
-        </button>
-        {EVENT_TREE.map((item) => (
-          <button
-            key={item.id}
-            className={lane === item.id ? "chip active" : "chip"}
-            onClick={() => {
-              setLane(item.id);
-              setGroup(null);
-              setSub(null);
-            }}
-          >
-            {item.label}
+        <div className="segmented" role="group" aria-label="День">
+          <button aria-pressed={when === "today"} onClick={() => setWhen("today")}>
+            Сегодня
           </button>
-        ))}
+          <button aria-pressed={when === "tomorrow"} onClick={() => setWhen("tomorrow")}>
+            Завтра
+          </button>
+        </div>
       </div>
 
-      {laneDef ? (
-        <div className="quick-row sub-row">
-          {laneDef.groups.map((item) => (
+      {applied.length ? (
+        <div className="quick-row" aria-label="Включённые фильтры">
+          {applied.map((item) => (
             <button
-              key={item.id}
-              className={group === item.id ? "chip active" : "chip"}
-              onClick={() => {
-                setGroup(item.id);
-                setSub(null);
-              }}
+              key={item.label}
+              className="chip applied"
+              aria-label={`Убрать фильтр: ${item.label}`}
+              onClick={item.clear}
             >
-              {item.label}
+              {item.label} <X size={14} />
             </button>
           ))}
         </div>
       ) : null}
 
-      {groupDef ? (
-        <div className="quick-row sub-row">
-          {groupDef.subs.map((item) => (
-            <button
-              key={item.id}
-              className={sub === item.id ? "chip active" : "chip"}
-              onClick={() => setSub(item.id)}
-            >
-              {item.label}
-            </button>
-          ))}
+      {filterOpen ? (
+        <div className="overlay">
+          <button className="overlay-dim" aria-label="Закрыть фильтр" onClick={() => setFilterOpen(false)} />
+          <aside className="filter-panel">
+            <div className="filter-scroll">
+              <div className="filter-head">
+                <h2>Фильтр</h2>
+                {applied.length ? (
+                  <button
+                    className="text-btn"
+                    onClick={() => {
+                      chooseLane(null);
+                      setFreeOnly(false);
+                    }}
+                  >
+                    Сбросить
+                  </button>
+                ) : null}
+              </div>
+              <section>
+                <h3>Что ищете</h3>
+                <div className="chip-row">
+                  <button className={!lane ? "chip active" : "chip"} onClick={() => chooseLane(null)}>
+                    Всё
+                  </button>
+                  {EVENT_TREE.map((item) => (
+                    <button
+                      key={item.id}
+                      className={lane === item.id ? "chip active" : "chip"}
+                      onClick={() => chooseLane(item.id)}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </section>
+              {laneDef ? (
+                <section>
+                  <h3>{laneDef.label}</h3>
+                  <div className="chip-row">
+                    {laneDef.groups.flatMap((entry) =>
+                      entry.subs.map((item) => (
+                        <button
+                          key={item.id}
+                          className={sub === item.id ? "chip active" : "chip"}
+                          onClick={() => setSub(sub === item.id ? null : item.id)}
+                        >
+                          {item.label}
+                        </button>
+                      )),
+                    )}
+                  </div>
+                </section>
+              ) : null}
+              <label className="check-row">
+                <Switch checked={freeOnly} onCheckedChange={(checked) => setFreeOnly(Boolean(checked))} />
+                Только бесплатные
+              </label>
+            </div>
+            <div className="filter-actions">
+              <Button onClick={() => setFilterOpen(false)}>Показать: {shown.length}</Button>
+            </div>
+          </aside>
         </div>
       ) : null}
 
@@ -229,13 +272,14 @@ export function EventsPane({ onSettings }: { onSettings: () => void }) {
         {loading && shown.length === 0 ? <p className="empty">Собираю, куда можно прийти…</p> : null}
         {error ? <p className="empty error">{error}</p> : null}
         {!loading && !error && shown.length === 0 ? (
-          <p className="empty">На этот день и фильтр источники ничего не отдали.</p>
+          <p className="empty">Ничего не нашлось. Снимите фильтр или выберите другой день.</p>
         ) : null}
         {note ? <p className="muted event-note">{note}</p> : null}
         {shown.slice(0, visible).map((event) => (
           <button key={event.id} className="event-card" onClick={() => pickEvent(event)}>
             <span>
-              {event.when} · {event.price}
+              {event.when}
+              <b>{event.price}</b>
             </span>
             <strong>{event.title}</strong>
             <em>
@@ -259,7 +303,11 @@ export function EventsPane({ onSettings }: { onSettings: () => void }) {
           <a href="https://reachout.kurtrasmussen.com/" target="_blank" rel="noreferrer">
             Reachout
           </a>
-          . Площадки: OpenStreetMap. Билеты:{" "}
+          . Площадки: OpenStreetMap. Афиша:{" "}
+          <a href="https://kudago.com" target="_blank" rel="noreferrer">
+            KudaGo
+          </a>
+          . Билеты:{" "}
           <a href="https://www.kassir.ru/" target="_blank" rel="noreferrer">
             Kassir
           </a>

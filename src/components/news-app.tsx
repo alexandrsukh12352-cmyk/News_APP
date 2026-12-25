@@ -23,6 +23,7 @@ import { INTEREST_LABELS, INTERESTS } from "@/lib/interests";
 import { DesktopChrome } from "@/components/desktop-chrome";
 import { EventsPane } from "@/components/events-pane";
 import { safeImageUrl } from "@/lib/image-url";
+import { toParagraphs } from "@/lib/text";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -40,7 +41,6 @@ import type {
   Country,
   FeedFilters,
   FeedView,
-  InterestSub,
   PublicSettings,
   WatchKind,
   WatchView,
@@ -574,7 +574,7 @@ export function NewsApp() {
     const response = await fetch("/api/hide", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ id: card.id, title: card.title, summary: card.summary, tags: card.tags }),
+      body: JSON.stringify({ id: card.id, title: card.title }),
     });
     if (!response.ok) {
       setStatus("Скрыть новость не удалось.");
@@ -824,7 +824,7 @@ export function NewsApp() {
           >
             <SlidersHorizontal size={16} />
             Фильтр
-            {activeFilterCount(filters) ? <span>{activeFilterCount(filters)}</span> : null}
+            {activeFilters(filters, []).length ? <span>{activeFilters(filters, []).length}</span> : null}
           </button>
         </div>
       </header>
@@ -876,88 +876,16 @@ export function NewsApp() {
         ))}
       </div>
       {status ? <p className="status-line" role="status">{status}</p> : null}
-      {(!filters.view || filters.view === "feed") ? (
-      <div className="quick-row">
-        {filters.shelf === "interests" ? (
-          <>
+      {activeFilters(filters, settings?.sources || []).length ? (
+        <div className="quick-row" aria-label="Включённые фильтры">
+          {activeFilters(filters, settings?.sources || []).map((item) => (
             <button
-              className={filters.lane !== "platforms" && !filters.interests?.length ? "chip active" : "chip"}
-              onClick={() =>
-                setFilters((current) => ({ ...current, lane: "main", interests: [], interestSubs: [] }))
-              }
+              key={item.label}
+              className="chip applied"
+              aria-label={`Убрать фильтр: ${item.label}`}
+              onClick={() => setFilters((current) => ({ ...current, ...item.clear }))}
             >
-              Все
-            </button>
-            {INTERESTS.map((item) => (
-              <button
-                key={item.id}
-                className={
-                  filters.lane !== "platforms" && filters.interests?.includes(item.id) ? "chip active" : "chip"
-                }
-                onClick={() =>
-                  setFilters((current) => ({
-                    ...current,
-                    lane: "main",
-                    interests: toggle(current.interests || [], item.id),
-                    interestSubs: [],
-                  }))
-                }
-              >
-                {item.label}
-              </button>
-            ))}
-          </>
-        ) : (
-          <>
-            <button
-              className={filters.lane !== "platforms" && !filters.mode ? "chip active" : "chip"}
-              onClick={() => setFilters((current) => ({ ...current, lane: "main", mode: null }))}
-            >
-              Все
-            </button>
-            <button
-              className={filters.lane !== "platforms" && filters.mode === "ukraine" ? "chip active" : "chip"}
-              onClick={() => setFilters((current) => ({ ...current, lane: "main", mode: "ukraine" }))}
-            >
-              Война на Украине
-            </button>
-            <button
-              className={filters.lane !== "platforms" && filters.mode === "laws" ? "chip active" : "chip"}
-              onClick={() => setFilters((current) => ({ ...current, lane: "main", mode: "laws" }))}
-            >
-              Законы РФ
-            </button>
-          </>
-        )}
-        <button
-          className={filters.lane === "platforms" ? "chip active" : "chip"}
-          onClick={() =>
-            setFilters((current) => ({
-              ...current,
-              lane: "platforms",
-              mode: null,
-              recency: current.recency === "today" || current.recency === "hour" ? "week" : current.recency,
-            }))
-          }
-        >
-          Площадки
-        </button>
-      </div>
-      ) : null}
-      {(!filters.view || filters.view === "feed") && filters.shelf === "interests" && filters.interests?.length === 1 ? (
-        <div className="quick-row sub-row">
-          {INTERESTS.find((item) => item.id === filters.interests?.[0])?.subs.map((sub) => (
-            <button
-              key={sub.id}
-              className={filters.interestSubs?.includes(sub.id) ? "chip active" : "chip"}
-              onClick={() =>
-                setFilters((current) => ({
-                  ...current,
-                  interestSubs: toggle(current.interestSubs || [], sub.id as InterestSub),
-                }))
-              }
-            >
-              {sub.label}
+              {item.label} <X size={14} />
             </button>
           ))}
         </div>
@@ -1215,8 +1143,64 @@ export function NewsApp() {
           <button className="overlay-dim" aria-label="Закрыть фильтр" onClick={() => setFilterOpen(false)} />
           <aside className="filter-panel">
             <div className="filter-scroll">
-            <h2>Фильтр</h2>
+            <div className="filter-head">
+              <h2>Фильтр</h2>
+              {activeFilters(draft, []).length ? (
+                <button
+                  className="text-btn"
+                  onClick={() =>
+                    setDraft((current) => ({
+                      ...EMPTY_FILTERS,
+                      view: current.view,
+                      shelf: current.shelf,
+                      recency: defaultRecency({ ...current, lane: "main" }),
+                    }))
+                  }
+                >
+                  Сбросить
+                </button>
+              ) : null}
+            </div>
             <p className="muted">{filterCaption(draft)}</p>
+            {view === "feed" ? (
+              <section>
+                <h3>Раздел</h3>
+                <div className="chip-row">
+                  {(
+                    [
+                      ["Все", null, "main"],
+                      ...(draft.shelf === "interests"
+                        ? []
+                        : [
+                            ["Война на Украине", "ukraine", "main"],
+                            ["Законы РФ", "laws", "main"],
+                          ]),
+                      ["Площадки", null, "platforms"],
+                    ] as [string, FeedFilters["mode"], FeedFilters["lane"]][]
+                  ).map(([label, mode, lane]) => (
+                    <button
+                      key={label}
+                      className={
+                        (draft.lane || "main") === lane && (draft.mode || null) === mode ? "chip active" : "chip"
+                      }
+                      onClick={() =>
+                        setDraft((current) => ({
+                          ...current,
+                          mode,
+                          lane,
+                          recency:
+                            lane === "platforms" && (current.recency === "today" || current.recency === "hour")
+                              ? "week"
+                              : current.recency,
+                        }))
+                      }
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </section>
+            ) : null}
             {filterProfile(draft).recency ? (
               <section>
                 <h3>Актуальность</h3>
@@ -1537,20 +1521,23 @@ export function NewsApp() {
                   <section key={article.id} className="story-source">
                     <h3>{article.sourceName}</h3>
                     <p className="muted">{formatTime(article.publishedAt)}</p>
-                    <p>
-                      <strong>{article.titleRu || article.title}</strong>
-                    </p>
-                    {article.language !== "ru" ? <p className="original">Оригинал: {article.title}</p> : null}
-                    <p>{article.bodyRu || article.body || article.summaryRu || article.summary}</p>
+                    {story.articles.length > 1 ? (
+                      <p>
+                        <strong>{article.titleRu || article.title}</strong>
+                      </p>
+                    ) : null}
+                    <Paragraphs text={article.bodyRu || article.body || article.summaryRu || article.summary} />
                     {!article.body && !article.bodyRu ? (
                       <p className="muted">
                         Полный текст страница не отдала. Показано описание из ленты, материал можно открыть по ссылке.
                       </p>
                     ) : null}
-                    {article.language !== "ru" && (article.body || article.summary) ? (
-                      <p className="original">
-                        Оригинал: {article.body || article.summary}
-                      </p>
+                    {article.titleRu && article.language !== "ru" ? (
+                      <details className="original">
+                        <summary>Показать оригинал</summary>
+                        <p>{article.title}</p>
+                        <Paragraphs text={article.body || article.summary} />
+                      </details>
                     ) : null}
                     <a href={article.url} target="_blank" rel="noreferrer">
                       Открыть материал
@@ -1572,7 +1559,7 @@ export function NewsApp() {
                 ))}
                 <section>
                   <h3>В чём разница</h3>
-                  <p className="pre">{story.differences}</p>
+                  <Paragraphs text={story.differences} />
                 </section>
                 <section>
                   <h3>Первоисточник</h3>
@@ -1683,24 +1670,63 @@ function sourcesForFilter(sources: SourceDef[], filters: FeedFilters): SourceDef
   });
 }
 
-function activeFilterCount(filters: FeedFilters): number {
+function defaultRecency(filters: FeedFilters): Recency {
+  return filters.shelf === "interests" || filters.lane === "platforms" ? "week" : "today";
+}
+
+/** Filters that change the current feed, each with the patch that removes it. */
+function activeFilters(filters: FeedFilters, sources: SourceDef[]): { label: string; clear: Partial<FeedFilters> }[] {
   const profile = filterProfile(filters);
-  let count = 0;
-  const defaultRecency = filters.shelf === "interests" || filters.lane === "platforms" ? "week" : "today";
-  if (profile.recency && filters.recency !== defaultRecency) count += 1;
-  if (profile.topics && filters.topics.length) count += 1;
-  if (profile.science && filters.tags.length) count += 1;
-  if (profile.countries && filters.countries.length) count += 1;
-  if (profile.sources && filters.sources.length) count += 1;
-  if (profile.unread && filters.unreadOnly) count += 1;
-  if (profile.multi && filters.multiOnly) count += 1;
-  if (profile.attention && filters.attentionOnly) count += 1;
-  if (filters.mode) count += 1;
-  if (filters.sort === "important") count += 1;
-  if (profile.interests && filters.interests?.length) count += 1;
-  if (profile.subs && filters.interestSubs?.length) count += 1;
-  if (profile.watchKind && filters.watchKind) count += 1;
-  return count;
+  const found: { label: string; clear: Partial<FeedFilters> }[] = [];
+  const feed = (filters.view || "feed") === "feed";
+  const labels = <T extends string>(ids: T[], list: { id: T; label: string }[]) =>
+    ids.map((id) => list.find((item) => item.id === id)?.label || id).join(", ");
+  if (feed && filters.lane === "platforms") {
+    found.push({ label: "Площадки", clear: { lane: "main", recency: defaultRecency({ ...filters, lane: "main" }) } });
+  }
+  if (feed && filters.mode) {
+    found.push({ label: filters.mode === "ukraine" ? "Война на Украине" : "Законы РФ", clear: { mode: null } });
+  }
+  if (profile.recency && filters.recency !== defaultRecency(filters)) {
+    found.push({ label: labels([filters.recency], RECENCY), clear: { recency: defaultRecency(filters) } });
+  }
+  if (profile.topics && filters.topics.length) {
+    found.push({ label: labels(filters.topics, TOPICS), clear: { topics: [] } });
+  }
+  if (profile.science && filters.tags.length) {
+    found.push({ label: filters.tags.map((tag) => `#${TAG_FILTER_LABELS[tag]}`).join(" "), clear: { tags: [] } });
+  }
+  if (profile.countries && filters.countries.length) {
+    found.push({ label: labels(filters.countries, COUNTRIES), clear: { countries: [] } });
+  }
+  if (profile.interests && filters.interests?.length) {
+    found.push({ label: labels(filters.interests, INTERESTS), clear: { interests: [], interestSubs: [] } });
+  }
+  if (profile.subs && filters.interestSubs?.length) {
+    const subs = INTERESTS.flatMap((item) => item.subs);
+    found.push({ label: labels(filters.interestSubs, subs), clear: { interestSubs: [] } });
+  }
+  if (profile.sources && filters.sources.length) {
+    const names = filters.sources.map((id) => sources.find((source) => source.id === id)?.name || id);
+    found.push({
+      label: names.length > 2 ? `Источники: ${names.length}` : names.join(", "),
+      clear: { sources: [] },
+    });
+  }
+  if (profile.unread && filters.unreadOnly) found.push({ label: "Непросмотренные", clear: { unreadOnly: false } });
+  if (profile.multi && filters.multiOnly) found.push({ label: "Несколько изданий", clear: { multiOnly: false } });
+  if (profile.attention && filters.attentionOnly) {
+    found.push({ label: "Обратите внимание", clear: { attentionOnly: false } });
+  }
+  if (feed && filters.sort === "important") found.push({ label: "Сначала важное", clear: { sort: "fresh" } });
+  if (profile.watchKind && filters.watchKind) {
+    found.push({ label: filters.watchKind === "story" ? "Сюжеты" : "Темы", clear: { watchKind: null } });
+  }
+  return found;
+}
+
+function Paragraphs({ text }: { text: string }) {
+  return toParagraphs(text).map((paragraph, index) => <p key={index}>{paragraph}</p>);
 }
 
 function SettingsPanel({
@@ -1770,6 +1796,15 @@ function SettingsPanel({
       return;
     }
     onSaved(data);
+  }
+
+  async function resetLearning() {
+    const response = await fetch("/api/settings", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ clearLearning: true }),
+    });
+    if (response.ok) onSaved(await readJson<PublicSettings>(response));
   }
 
   async function addSource() {
@@ -1873,6 +1908,18 @@ function SettingsPanel({
                 <Switch checked={learnHidden} onCheckedChange={(checked) => setLearnHidden(Boolean(checked))} />
                 Скрывать похожие на те, что я убрал
               </label>
+              {settings.tiredWords?.length ? (
+                <p className="muted">
+                  Реже показываю новости про: {settings.tiredWords.join(", ")}.{" "}
+                  <button className="text-btn" onClick={() => void resetLearning()}>
+                    Забыть
+                  </button>
+                </p>
+              ) : (
+                <p className="muted">
+                  Пересказы скрытой новости пропадают сразу. Тема уходит из ленты, когда вы скрыли по ней три новости.
+                </p>
+              )}
               {hidden.length ? (
                 <div className="hidden-list">
                   <h3>Скрытые новости</h3>
@@ -2118,36 +2165,6 @@ function ChatDock({
             <Settings size={18} />
           </button>
         </div>
-        <div className="chat-modes">
-          {(
-            [
-              ["chat", "Обычный"],
-              ["deep", "Глубокий поиск"],
-              ["science", "Научный"],
-              ["plan", "План"],
-            ] as [AgentMode, string][]
-          ).map(([id, label]) => (
-            <button key={id} className={mode === id ? "chip active" : "chip"} onClick={() => setMode(id)}>
-              {label}
-            </button>
-          ))}
-          <span className="chip-split" aria-hidden="true" />
-          {(
-            [
-              ["brief", "Кратко"],
-              ["normal", "Обычно"],
-              ["deep", "Подробно"],
-            ] as [Complexity, string][]
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              className={complexity === id ? "chip active" : "chip"}
-              onClick={() => setComplexity(id)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
         <div className="chat-log" ref={logRef}>
           {!hasKey ? (
             <p className="chat-empty">Чтобы чат отвечал, укажите ключ API в настройках. Лента работает и без ключа.</p>
@@ -2167,6 +2184,23 @@ function ChatDock({
               <p>Думаю…</p>
             </article>
           ) : null}
+        </div>
+        <div className="chat-options">
+          <select aria-label="Режим ответа" value={mode} onChange={(event) => setMode(event.target.value as AgentMode)}>
+            <option value="chat">Обычный ответ</option>
+            <option value="deep">Глубокий поиск</option>
+            <option value="science">Научные статьи</option>
+            <option value="plan">План с подчатом</option>
+          </select>
+          <select
+            aria-label="Подробность ответа"
+            value={complexity}
+            onChange={(event) => setComplexity(event.target.value as Complexity)}
+          >
+            <option value="brief">Кратко</option>
+            <option value="normal">Обычно</option>
+            <option value="deep">Подробно</option>
+          </select>
         </div>
         <div className="chat-composer">
           <Textarea

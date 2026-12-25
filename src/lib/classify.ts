@@ -17,6 +17,11 @@ function hasMark(hay: string, word: string, exact: boolean) {
   return false;
 }
 
+/** "=слово" matches the whole word only, anything else matches the start of a word. */
+function hasAny(hay: string, words: string[]) {
+  return words.some((word) => (word.startsWith("=") ? hasMark(hay, word.slice(1), true) : hasMark(hay, word, false)));
+}
+
 const TAG_RULES: {
   tag: ScienceTag;
   strong: string[];
@@ -87,7 +92,10 @@ const TOPIC_RULES: { topic: Topic; words: string[] }[] = [
       "бюджет",
       "бирж",
       "нефт",
-      "газ",
+      "=газ",
+      "=газа",
+      "газов",
+      "газпром",
       "банк",
       "ввп",
       "налог",
@@ -100,8 +108,8 @@ const TOPIC_RULES: { topic: Topic; words: string[] }[] = [
       "bank",
       "trade",
       "tariff",
-      "oil",
-      "fed ",
+      "=oil",
+      "=fed",
     ],
   },
   {
@@ -155,7 +163,10 @@ const TOPIC_RULES: { topic: Topic; words: string[] }[] = [
       "взрыв",
       "пожар",
       "атак",
-      "удар",
+      "=удар",
+      "=удара",
+      "=удары",
+      "=ударов",
       "крушен",
       "авария",
       "теракт",
@@ -163,7 +174,9 @@ const TOPIC_RULES: { topic: Topic; words: string[] }[] = [
       "explosion",
       "crash",
       "attack",
-      "fire",
+      "=fire",
+      "=fires",
+      "wildfire",
     ],
   },
   {
@@ -171,7 +184,12 @@ const TOPIC_RULES: { topic: Topic; words: string[] }[] = [
     words: [
       "школ",
       "врач",
-      "суд",
+      "=суд",
+      "=суда",
+      "=суде",
+      "=судом",
+      "судеб",
+      "судья",
       "жител",
       "город",
       "культур",
@@ -179,7 +197,7 @@ const TOPIC_RULES: { topic: Topic; words: string[] }[] = [
       "health",
       "school",
       "court",
-      "city",
+      "=city",
     ],
   },
 ];
@@ -242,23 +260,10 @@ const COUNTRY_RULES: { country: Country; words: string[] }[] = [
 ];
 
 const ATTENTION = [
-  "погиб",
-  "убит",
-  "взрыв",
-  "теракт",
-  "войн",
-  "удар",
-  "ядерн",
-  "чрезвычайн",
-  "срочно",
-  "killed",
-  "dead",
-  "war",
-  "nuclear",
-  "attack",
-  "explosion",
-  "emergency",
-  "breaking",
+  "погиб", "убит", "теракт", "=война", "=войны", "=войну", "=войне", "=войной", "ядерн", "чрезвычайн", "=срочно",
+  "=взрыв", "=взрыва", "=взрывы", "=взрывов", "=взрывом", "взорвал",
+  "=удар", "=удара", "=удары", "=ударов", "=ударом", "=ударами",
+  "=killed", "=dead", "=war", "nuclear", "=attack", "=attacks", "=attacked", "explosion", "=emergency", "=breaking",
 ];
 
 function warStory(hay: string) {
@@ -301,7 +306,7 @@ export function classify(text: string): {
 } {
   const hay = ` ${text.toLowerCase()} `;
   const topics = TOPIC_RULES.filter((rule) =>
-    rule.words.some((word) => hasMark(hay, word, false)),
+    hasAny(hay, rule.words),
   ).map((rule) => rule.topic);
   const countries = COUNTRY_RULES.filter((rule) =>
     rule.words.some((word) => hasMark(hay, word, word.trim().length <= 3)),
@@ -344,7 +349,7 @@ export function classify(text: string): {
     tags,
     countries: countries.length ? countries : ["world"],
     modes,
-    attention: ATTENTION.some((word) => hay.includes(word)),
+    attention: hasAny(hay, ATTENTION),
   };
 }
 

@@ -1,6 +1,7 @@
 import { cityById, SPONTANNO_SUBS } from "./event-tree";
 import { applyEventFilters } from "./event-filter";
 import { outboundFetch } from "./net";
+import { stripHtml } from "./text";
 
 export { applyEventFilters };
 
@@ -61,8 +62,7 @@ export async function loadEvents(
   const events: DayEvent[] = [];
   const spontanno = [...SPONTANNO_SUBS];
   const publish = (done: boolean) => {
-    const ready = dedupeEvents(events);
-    ready.sort((a, b) => (a.startsAt || "99").localeCompare(b.startsAt || "99"));
+    const ready = sortEvents(dedupeEvents(events));
     onUpdate?.({ events: applyEventFilters(ready, query), note: notes.join(" "), city, done });
     return ready;
   };
@@ -119,6 +119,18 @@ export async function loadEvents(
         publish(false);
       }),
   );
+
+  if (KUDAGO_CITIES[city.id]) {
+    jobs.push(
+      loadKudago(city.id, query.when, (batch) => {
+        events.push(...batch);
+        publish(false);
+      }).catch(() => {
+        notes.push("Афиша KudaGo сейчас не ответила.");
+        publish(false);
+      }),
+    );
+  }
 
   if (city.id === "vladivostok") {
     jobs.push(
@@ -248,7 +260,7 @@ function fromSpontanno(item: Record<string, unknown>): DayEvent {
   };
 }
 
-async function loadMeetings(city: { lat: number; lon: number; name: string }, when: "today" | "tomorrow"): Promise<DayEvent[]> {
+async function loadMeetings(city: { lat: number; lon: number; utc: number }, when: "today" | "tomorrow"): Promise<DayEvent[]> {
   const day = weekday(city, when);
   const url = new URL("https://reachout.kurtrasmussen.com/api/v1/meetings/near");
   url.searchParams.set("lat", String(city.lat));
@@ -342,6 +354,114 @@ async function loadPlaces(city: { lat: number; lon: number }, subs: string[]): P
         kind: "place" as const,
       };
     });
+}
+
+const KUDAGO_CITIES: Record<string, string> = {
+  moscow: "msk",
+  spb: "spb",
+  ekb: "ekb",
+  kzn: "kzn",
+  nnv: "nnv",
+};
+
+const KUDAGO_SUBS: Record<string, string> = {
+  concert: "music",
+  theater: "theatre",
+  exhibition: "exhibition",
+  party: "party",
+  festival: "festival",
+  kids: "kids",
+  education: "lecture",
+  tour: "tour",
+  cinema: "cinema",
+  comedy: "standup",
+  circus: "circus",
+  "stand-up": "standup",
+  recreation: "outdoor",
+  quest: "games",
+  games: "games",
+  photo: "art",
+};
+
+const KUDAGO_PAGE = 100;
+const KUDAGO_MAX_PAGES = 8;
+
+type KudagoEvent = {
+  id: number;
+  title?: string;
+  short_title?: string;
+  description?: string;
+  dates?: { start?: number; end?: number }[];
+  place?: { title?: string; address?: string; coords?: { lat?: number; lon?: number } } | null;
+  price?: string;
+  is_free?: boolean;
+  categories?: string[];
+  site_url?: string;
+};
+
+async function loadKudago(cityId: string, when: "today" | "tomorrow", onBatch: (batch: DayEvent[]) => void) {
+  const utc = cityById(cityId).utc;
+  const dayStart = Date.parse(`${localDay(cityId, when)}T00:00:00Z`) / 1000 - utc * 3600;
+  const page = async (number: number) => {
+    const url = new URL("https://kudago.com/public-api/v1.4/events/");
+    url.search = new URLSearchParams({
+      lang: "ru",
+      location: KUDAGO_CITIES[cityId],
+      actual_since: String(dayStart),
+      actual_until: String(dayStart + 86400),
+      page_size: String(KUDAGO_PAGE),
+      page: String(number),
+      fields: "id,title,short_title,description,dates,place,price,is_free,categories,site_url",
+      expand: "place",
+      text_format: "text",
+    }).toString();
+    const response = await outboundFetch(url.toString(), { timeoutMs: 15000, headers: { accept: "application/json" } });
+    if (!response.ok) throw new Error("kudago");
+    const body = (await response.json()) as { count?: number; results?: KudagoEvent[] };
+    onBatch((body.results || []).flatMap((item) => fromKudago(item, dayStart, utc) ?? []));
+    return body.count || 0;
+  };
+  const pages = Math.min(KUDAGO_MAX_PAGES, Math.ceil((await page(1)) / KUDAGO_PAGE));
+  await Promise.all(Array.from({ length: Math.max(0, pages - 1) }, (_, index) => page(index + 2)));
+}
+
+/** dayStart is the local midnight as a UTC timestamp in seconds. */
+export function fromKudago(item: KudagoEvent, dayStart: number, utc: number): DayEvent | null {
+  const slot = (item.dates || []).find(
+    (date) => (date.start || 0) < dayStart + 86400 && (date.end || date.start || 0) >= dayStart,
+  );
+  const title = item.short_title || item.title || "";
+  if (!slot || !title || item.categories?.includes("stock") || item.categories?.includes("shopping")) return null;
+  const local = (seconds: number) => new Date((seconds + utc * 3600) * 1000).toISOString();
+  const startsToday = (slot.start || 0) >= dayStart;
+  const clock = startsToday ? local(slot.start || 0).slice(11, 16) : "";
+  const timed = clock && clock !== "00:00";
+  const end = slot.end || 0;
+  const until =
+    end > dayStart + 86400 && end < dayStart + 366 * 86400
+      ? `идёт до ${local(end).slice(8, 10)}.${local(end).slice(5, 7)}`
+      : "в течение дня";
+  const sub = item.categories?.map((slug) => KUDAGO_SUBS[slug]).find(Boolean) || "other";
+  const free = Boolean(item.is_free);
+  return {
+    id: `kg-${item.id}`,
+    title: title[0].toUpperCase() + title.slice(1),
+    when: timed ? clock : until,
+    startsAt: timed ? clock : null,
+    venue: item.place?.title || "Место не указано",
+    address: item.place?.address || "",
+    lat: item.place?.coords?.lat ?? null,
+    lon: item.place?.coords?.lon ?? null,
+    price: free ? "Бесплатно" : item.price || "Цена не указана",
+    free,
+    summary: stripHtml(item.description || ""),
+    worth: worthText(free, item.price, false),
+    url: item.site_url || "https://kudago.com",
+    source: "KudaGo",
+    ...placeOf(sub),
+    sub,
+    kind: "event",
+  };
 }
 
 const KASSIR_HOSTS: Record<string, string> = {
@@ -502,9 +622,7 @@ function vlSub(title: string, type: string): string {
 }
 
 function localDay(cityId: string, when: "today" | "tomorrow"): string {
-  const city = cityById(cityId);
-  const offsetHours = Math.round(city.lon / 15);
-  const now = new Date(Date.now() + offsetHours * 3600 * 1000 + (when === "tomorrow" ? 86400000 : 0));
+  const now = new Date(Date.now() + cityById(cityId).utc * 3600 * 1000 + (when === "tomorrow" ? 86400000 : 0));
   return now.toISOString().slice(0, 10);
 }
 
@@ -516,21 +634,27 @@ function hostOf(url: string): string {
   }
 }
 
-function dedupeEvents(events: DayEvent[]): DayEvent[] {
+export function dedupeEvents(events: DayEvent[]): DayEvent[] {
+  const plain = (text: string) => text.toLowerCase().replace(/ё/g, "е").replace(/[^a-zа-я0-9]+/g, " ").trim();
   const seen = new Set<string>();
-  const unique: DayEvent[] = [];
-  for (const event of events) {
-    const key = [
-      event.kind,
-      event.title.trim().toLowerCase().replace(/ё/g, "е"),
-      event.when,
-      (event.address || event.venue).trim().toLowerCase(),
-    ].join("|");
-    if (seen.has(key)) continue;
+  return events.filter((event) => {
+    // Sources write addresses differently, so the same show is matched by title and start time.
+    const spot = event.startsAt && event.kind === "event" ? "" : plain(event.address || event.venue);
+    const key = [event.kind, plain(event.title), clockOf(event) || event.when, spot].join("|");
+    if (seen.has(key)) return false;
     seen.add(key);
-    unique.push(event);
-  }
-  return unique;
+    return true;
+  });
+}
+
+function clockOf(event: DayEvent): string {
+  return event.startsAt?.match(/(?:^|T)(\d{2}:\d{2})/)?.[1] || "";
+}
+
+/** Timed events first and in order, then what runs all day, then plain places on the map. */
+export function sortEvents(events: DayEvent[]): DayEvent[] {
+  const rank = (event: DayEvent) => (event.kind === "place" ? 3 : event.kind === "meeting" ? 2 : clockOf(event) ? 0 : 1);
+  return events.sort((a, b) => rank(a) - rank(b) || clockOf(a).localeCompare(clockOf(b)));
 }
 
 function placeOf(sub: string): { lane: string; group: string } {
@@ -570,8 +694,7 @@ function worthText(free: boolean, price: string | undefined, place: boolean): st
   return "Цену источник не назвал. Перед выходом откройте страницу события.";
 }
 
-function weekday(city: { lon: number }, when: "today" | "tomorrow"): number {
-  const offsetHours = Math.round(city.lon / 15);
-  const now = new Date(Date.now() + offsetHours * 3600 * 1000 + (when === "tomorrow" ? 86400000 : 0));
+function weekday(city: { utc: number }, when: "today" | "tomorrow"): number {
+  const now = new Date(Date.now() + city.utc * 3600 * 1000 + (when === "tomorrow" ? 86400000 : 0));
   return now.getUTCDay();
 }

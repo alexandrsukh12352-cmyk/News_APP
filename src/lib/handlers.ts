@@ -36,12 +36,12 @@ import {
 } from "./db";
 import { limitResponse, takeLimit } from "./limit";
 import { assertPublicUrl } from "./net";
-import { buildCards, refreshFeeds, translatePending } from "./pipeline";
+import { buildCards, feedIsStale, refreshFeeds, translatePending } from "./pipeline";
 import { loadEvents } from "./events";
 import { mapConfigResponse, mapTileResponse } from "./map-tiles";
 import { updatesForWatch, watchTokens } from "./saved";
 import { searchNews, searchScience } from "./research";
-import { hideCard, restoreCard } from "./taste";
+import { clearLearning, hideCard, restoreCard } from "./taste";
 import { hashId } from "./text";
 import type {
   AgentMode,
@@ -146,7 +146,10 @@ async function feed(url: URL) {
         (lane === "platforms" && !articles.some((article) => platformIds.has(article.sourceId))) ||
         (lane !== "platforms" &&
           url.searchParams.get("shelf") === "interests" &&
-          !articles.some((article) => interestIds.has(article.sourceId))));
+          !articles.some((article) => interestIds.has(article.sourceId))) ||
+        (await feedIsStale(
+          lane === "platforms" ? "platforms" : url.searchParams.get("shelf") === "interests" ? "interests" : "all",
+        )));
     const filters: FeedFilters = {
       recency: view === "digest" ? "today" : ((url.searchParams.get("recency") as Recency) || "today"),
       customFrom: url.searchParams.get("from") || undefined,
@@ -235,10 +238,9 @@ async function hidePost(request: Request) {
     return limitResponse("Скрывать новости можно чуть позже.");
   }
   try {
-    const body = (await request.json()) as { id?: string; title?: string; summary?: string; tags?: string[] };
+    const body = (await request.json()) as { id?: string; title?: string };
     if (!body.id || body.id.length > 80) return Response.json({ error: "Новость не указана" }, { status: 400 });
-    const tags = Array.isArray(body.tags) ? body.tags.filter((tag) => typeof tag === "string").slice(0, 4) : [];
-    await hideCard(body.id, (body.title || "Скрытая новость").slice(0, 180), (body.summary || "").slice(0, 500), tags);
+    await hideCard(body.id, body.title || "Скрытая новость");
     return Response.json({ ok: true });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Не удалось скрыть новость";
@@ -295,10 +297,7 @@ async function settingsPost(request: Request) {
       await setSetting("learnHidden", body.learnHidden ? "1" : "0");
     }
     if (body.restoreId) await restoreCard(body.restoreId);
-    if (body.clearLearning) {
-      await setSetting("muteTokens", "{}");
-      await setSetting("muteTags", "{}");
-    }
+    if (body.clearLearning) await clearLearning();
     if (body.sources) {
       const current = await listSources();
       for (const patch of body.sources) {
@@ -450,14 +449,15 @@ async function chatPost(request: Request) {
     const history = existing
       .slice(-8)
       .map((item) => ({ role: item.role, content: item.content }));
+    const earlier = history.slice(0, -1);
     const result = await completeChatResult({
       system: `${PROJECT_SYSTEM}\nРежим: ${modeLabel(mode)}. Сложность: ${body.complexity || "normal"}.`,
       messages: [
+        ...earlier.slice(Math.max(0, earlier.findIndex((item) => item.role === "user"))),
         {
           role: "user",
           content: `${context}\n\nЗапрос пользователя:\n${message}`,
         },
-        ...history.slice(0, -1),
       ],
       complexity: body.complexity,
       model: body.model,
@@ -598,6 +598,10 @@ async function storyPreview(id: string) {
   });
 }
 
+const TEXT_VERSION = 2;
+const PAGE_CHROME =
+  /article__|Лента новостей|&#x27;|Image caption|yaContextCb|adfox|schema\.org|Купить подписку|Оформите подписку|Читайте нас в MAX|защите персональных данных|window\./i;
+
 async function storyGet(id: string) {
   if (!(await takeLimit("story", 40, 10 * 60_000))) {
     return limitResponse("Слишком много открытых новостей. Подождите немного.");
@@ -610,45 +614,36 @@ async function storyGet(id: string) {
   }
   await markViewed(articles.map((article) => article.id));
 
+  const hasKey = Boolean(await secretKey());
   let translationError = "";
-  for (const article of articles) {
-    const dirty =
-      !article.body ||
-      /article__|Лента новостей|&#x27;|Image caption|</i.test(article.body) ||
-      /yaContextCb|adfox|schema\.org|Купить подписку|Оформите подписку|Читайте нас в MAX|защите персональных данных|window\./i.test(article.body);
-    if (dirty) {
-      article.bodyRu = null;
-    }
-    if (article.body && (!bodyFitsTitle(article, article.body) || /yaContextCb|adfox|schema\.org|Купить подписку|Оформите подписку|Читайте нас в MAX|защите персональных данных|window\./i.test(article.body))) {
-      article.body = null;
-      article.bodyRu = null;
-    }
-    if (dirty || !article.body) {
-      const fetched = await fetchArticleBody(article.url);
-      article.fetchedBody = true;
-      if (fetched.body && bodyFitsTitle(article, fetched.body) && !/yaContextCb|adfox|schema\.org|Купить подписку|Оформите подписку|Читайте нас в MAX|защите персональных данных|window\./i.test(fetched.body)) {
-        article.body = fetched.body;
-      }
-      if (fetched.finalUrl.startsWith("http")) article.url = fetched.finalUrl;
-      await upsertArticle(article);
-    }
-    if ((await secretKey()) && article.language !== "ru") {
-      try {
-        if (!article.titleRu) article.titleRu = await translateToRussian(article.title);
-        if (article.summary && !article.summaryRu) {
-          article.summaryRu = await translateToRussian(article.summary);
+  await Promise.all(
+    articles.map(async (article) => {
+      if (article.textVersion !== TEXT_VERSION || !article.body) {
+        const fetched = await fetchArticleBody(article.url);
+        article.fetchedBody = true;
+        const usable = fetched.body && bodyFitsTitle(article, fetched.body) && !PAGE_CHROME.test(fetched.body);
+        const stale = article.body && (PAGE_CHROME.test(article.body) || !bodyFitsTitle(article, article.body));
+        if (usable || stale) {
+          article.body = usable ? fetched.body : null;
+          article.bodyRu = null;
         }
-        if (article.body && !article.bodyRu) {
-          article.bodyRu = await translateToRussian(article.body);
-        }
+        if (usable) article.textVersion = TEXT_VERSION;
+        if (fetched.finalUrl.startsWith("http")) article.url = fetched.finalUrl;
         await upsertArticle(article);
+      }
+      if (!hasKey || article.language === "ru") return;
+      try {
+        article.titleRu ||= await translateToRussian(article.title);
+        if (article.summary) article.summaryRu ||= await translateToRussian(article.summary);
+        if (article.body) article.bodyRu ||= await translateToRussian(article.body);
       } catch (error) {
-        if (!(error instanceof MissingKeyError) && !translationError) {
-          translationError = error instanceof Error ? error.message : "Перевод не получился";
+        if (!(error instanceof MissingKeyError)) {
+          translationError ||= error instanceof Error ? error.message : "Перевод не получился";
         }
       }
-    }
-  }
+      await upsertArticle(article);
+    }),
+  );
 
   const stored = (
     await Promise.all(articles.map((article) => getArticle(article.id)))

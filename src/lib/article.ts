@@ -1,6 +1,6 @@
 import { safeImageUrl } from "./image-url";
 import { fetchText } from "./net";
-import { clip, stripHtml } from "./text";
+import { clip, htmlToText, stripHtml } from "./text";
 
 function absoluteUrl(raw: string, base: string): string | null {
   try {
@@ -52,7 +52,8 @@ function fromJsonLd(html: string): string | null {
           : "@graph" in data
             ? data["@graph"]?.find((item) => item.articleBody)?.articleBody
             : "";
-      if (body && stripHtml(body).length > 180) return clip(stripHtml(body), 12000);
+      const text = htmlToText(body || "");
+      if (text.length > 180) return clip(text, 12000);
     } catch {
       // Some pages ship broken JSON-LD.
     }
@@ -93,10 +94,8 @@ function fromMarkedBlocks(html: string): string | null {
     let chunk = html.slice(index, index + 24000);
     const stop = chunk.search(/Лента новостей|Главные темы часа|Get our flagship newsletter|Подписывайтесь/i);
     if (stop > 400) chunk = chunk.slice(0, stop);
-    const text = stripHtml(chunk)
+    const text = htmlToText(chunk.replace(/^[^<>]*>/, "").replace(/<[^>]*$/, ""))
       .replace(/Image source,[\s\S]*?Image caption,\s*/gi, "")
-      .replace(/^[^>]*>\s*/, "")
-      .replace(/<[^>]*$/, "")
       .trim();
     if (text.length > 220) return clip(text, 12000);
   }
@@ -126,7 +125,11 @@ export async function fetchArticleBody(url: string): Promise<{
       return { body: null, finalUrl: result.url, blocked: true };
     }
 
-    const structured = fromJsonLd(rawHtml) || fromMarkedBlocks(html);
+    const jsonLd = fromJsonLd(rawHtml);
+    const marked = jsonLd?.includes("\n") ? null : fromMarkedBlocks(html);
+    // Many sites put the article into JSON-LD as one line. Prefer the page markup when it keeps paragraphs.
+    const structured =
+      marked && (!jsonLd || (marked.includes("\n") && marked.length > jsonLd.length * 0.7)) ? marked : jsonLd;
     if (structured && !looksLikePageChrome(structured)) return { body: structured, finalUrl: result.url, blocked: false };
 
     const paragraphs = [...html.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)]

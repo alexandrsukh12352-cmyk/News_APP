@@ -76,6 +76,28 @@ function nativeHttp():
   return (capacitor.Plugins?.CapacitorHttp as ReturnType<typeof nativeHttp>) ?? null;
 }
 
+function fromBase64(value: string): Uint8Array<ArrayBuffer> {
+  const raw = atob(value.replace(/\s+/g, ""));
+  const bytes = new Uint8Array(raw.length);
+  for (let index = 0; index < raw.length; index += 1) bytes[index] = raw.charCodeAt(index);
+  return bytes;
+}
+
+/** Some Russian feeds are still windows-1251, so the declared encoding matters. */
+export function decodeText(bytes: Uint8Array, contentType: string): string {
+  const head = new TextDecoder("latin1").decode(bytes.subarray(0, 2048));
+  const declared =
+    contentType.match(/charset=["']?([\w-]+)/i)?.[1] ||
+    head.match(/<\?xml[^>]*encoding=["']([\w-]+)["']/i)?.[1] ||
+    head.match(/<meta[^>]*charset=["']?([\w-]+)/i)?.[1] ||
+    "utf-8";
+  try {
+    return new TextDecoder(declared).decode(bytes);
+  } catch {
+    return new TextDecoder().decode(bytes);
+  }
+}
+
 export async function outboundFetch(
   url: string,
   init?: RequestInit & { timeoutMs?: number },
@@ -93,12 +115,23 @@ export async function outboundFetch(
       method: init?.method || "GET",
       headers,
       data: typeof init?.body === "string" ? init.body : undefined,
-      responseType: "text",
+      // Android returns raw bytes as base64, except for JSON and error pages.
+      responseType: "arraybuffer",
       connectTimeout: timeoutMs,
       readTimeout: timeoutMs,
     });
-    const body = typeof result.data === "string" ? result.data : JSON.stringify(result.data ?? "");
-    const response = new Response(body, { status: result.status });
+    const type =
+      Object.entries(result.headers || {}).find(([name]) => name.toLowerCase() === "content-type")?.[1] || "";
+    const binary = typeof result.data === "string" && result.status < 400 && !/application\/json/i.test(type);
+    const body = binary
+      ? fromBase64(result.data as string)
+      : typeof result.data === "string"
+        ? result.data
+        : JSON.stringify(result.data ?? "");
+    const response = new Response(body, {
+      status: result.status,
+      headers: type ? { "content-type": binary ? type : "application/json; charset=utf-8" } : undefined,
+    });
     Object.defineProperty(response, "url", { value: result.url || url });
     return response;
   }
@@ -177,7 +210,7 @@ export async function fetchText(
   }
   const bytes = new Uint8Array(await response.arrayBuffer());
   const max = options?.maxBytes ?? 1_500_000;
-  const sliced = new TextDecoder().decode(bytes.subarray(0, max));
+  const sliced = decodeText(bytes.subarray(0, max), response.headers.get("content-type") || "");
   return {
     url: finalUrl,
     text: sliced,
