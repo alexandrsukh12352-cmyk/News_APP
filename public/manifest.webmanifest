@@ -4,8 +4,8 @@
   "description": "Новости выбранных изданий",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#f7f1e8",
-  "theme_color": "#f7f1e8",
+  "background_color": "#edf0f3",
+  "theme_color": "#edf0f3",
   "lang": "ru",
   "icons": [
     {

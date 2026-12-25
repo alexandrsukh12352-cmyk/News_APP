@@ -1,13 +1,22 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
+  Bell,
+  BookOpen,
+  Bookmark,
+  CalendarDays,
   Eye,
+  EyeOff,
   Flame,
+  ListChecks,
+  MessageSquare,
+  Newspaper,
   RefreshCw,
   Settings,
   SlidersHorizontal,
   Sparkles,
+  X,
 } from "lucide-react";
 import { TAG_FILTER_LABELS, TAG_LABELS } from "@/lib/classify";
 import { INTEREST_LABELS, INTERESTS } from "@/lib/interests";
@@ -67,6 +76,34 @@ const RECENCY: { id: Recency; label: string }[] = [
 ];
 
 const SCIENCE_TAGS = Object.entries(TAG_FILTER_LABELS) as [ScienceTag, string][];
+
+const VIEWS: { id: FeedView; label: string; icon: typeof Bell }[] = [
+  { id: "bookmarks", label: "Закладки", icon: Bookmark },
+  { id: "watch", label: "Слежение", icon: Bell },
+  { id: "digest", label: "Сводка дня", icon: ListChecks },
+];
+
+const MARK_COLORS = ["#2348c9", "#0f766e", "#8a3ffc", "#a2425f", "#475569", "#8a5a00"];
+
+function SourceMarks({ sources }: { sources: ClusterCard["sources"] }) {
+  return (
+    <span className="marks" aria-hidden="true">
+      {sources.slice(0, 4).map((source) => {
+        const code = [...source.id].reduce((sum, char) => sum + char.charCodeAt(0), 0);
+        return (
+          <i key={source.id} style={{ "--mark": MARK_COLORS[code % MARK_COLORS.length] } as CSSProperties}>
+            {source.name.slice(0, 1)}
+          </i>
+        );
+      })}
+    </span>
+  );
+}
+
+function sourceLine(sources: ClusterCard["sources"]): string {
+  const names = sources.slice(0, 2).map((source) => source.name).join(", ");
+  return sources.length > 2 ? `${names} и ещё ${sources.length - 2}` : names;
+}
 
 const EMPTY_FILTERS: FeedFilters = {
   recency: "today",
@@ -690,80 +727,93 @@ export function NewsApp() {
     setStatus("Показаны самые важные свежие новости за сегодня.");
   }
 
+  const view = filters.view || "feed";
+  const viewTitle = VIEWS.find((item) => item.id === view)?.label || "Лента";
+
+  function openShelf(id: FeedView) {
+    setTab("feed");
+    setFilters((current) => ({
+      ...current,
+      view: id,
+      lane: "main",
+      topics: [],
+      tags: [],
+      countries: [],
+      sources: [],
+      mode: null,
+      interests: [],
+      interestSubs: [],
+    }));
+  }
+
+  function openFeed() {
+    setTab("feed");
+    if (view !== "feed") setFilters((current) => ({ ...current, view: "feed" }));
+    void loadFeed();
+  }
+
+  function openSettings() {
+    setSettingsOpen(true);
+    void fetch("/api/settings")
+      .then((response) => readJson<PublicSettings>(response))
+      .then((data) => setSettings(data))
+      .catch(() => undefined);
+  }
+
   return (
     <div className="news-shell">
       <DesktopChrome />
       <aside className="desktop-rail">
-        <div className="rail-brand">
-          <strong>Сводка</strong>
-          <span>новости, афиша и чат</span>
-        </div>
-        <nav className="rail-nav" aria-label="Разделы компьютера">
-          <button
-            className={tab === "feed" ? "rail-link active" : "rail-link"}
-            onClick={() => {
-              setTab("feed");
-              void loadFeed();
-            }}
-          >
-            Лента
-            <small>материалы изданий</small>
+        <strong className="rail-brand">Сводка</strong>
+        <nav className="rail-nav" aria-label="Разделы">
+          <button className={tab === "feed" && view === "feed" ? "rail-link active" : "rail-link"} onClick={openFeed}>
+            <Newspaper size={18} /> Лента
           </button>
           <button className={tab === "events" ? "rail-link active" : "rail-link"} onClick={() => setTab("events")}>
-            Афиша
-            <small>куда прийти сегодня</small>
+            <CalendarDays size={18} /> Афиша
           </button>
           <button className={tab === "chat" ? "rail-link active" : "rail-link"} onClick={() => setTab("chat")}>
-            Чат
-            <small>разбор и поиск</small>
+            <MessageSquare size={18} /> Чат ИИ
           </button>
         </nav>
-        <button
-          className="rail-settings"
-          onClick={() => {
-            setSettingsOpen(true);
-            void fetch("/api/settings")
-              .then((response) => readJson<PublicSettings>(response))
-              .then((data) => setSettings(data))
-              .catch(() => undefined);
-          }}
-        >
-          Настройки
+        <nav className="rail-nav" aria-label="Сохранённое">
+          {VIEWS.map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              className={tab === "feed" && view === id ? "rail-link active" : "rail-link"}
+              onClick={() => openShelf(id)}
+            >
+              <Icon size={18} /> {label}
+            </button>
+          ))}
+        </nav>
+        <button className="rail-link rail-settings" onClick={openSettings}>
+          <Settings size={18} /> Настройки
         </button>
       </aside>
       {tab === "feed" && !settingsOpen ? (
       <header className="topbar">
-        <button
-          className="icon-btn topbar-settings"
-          onClick={() => {
-            setSettingsOpen(true);
-            void fetch("/api/settings")
-              .then((response) => readJson<PublicSettings>(response))
-              .then((data) => setSettings(data))
-              .catch(() => undefined);
-          }}
-          aria-label="Настройки"
-        >
-          <Settings size={18} />
-        </button>
-        <button className="icon-btn" onClick={() => void runAiButton()} aria-label="Действие ИИ">
-          <Sparkles size={18} />
-        </button>
         <div className="brand topbar-brand">
           <strong>Сводка</strong>
-          <span>новости выбранных изданий</span>
         </div>
         <div className="desktop-page-title">
-          <strong>Лента</strong>
+          <strong>{viewTitle}</strong>
           <span>материалы выбранных изданий</span>
         </div>
         <div className="top-actions">
+          <button className="icon-btn" onClick={() => void runAiButton()} aria-label="Действие ИИ" title="Действие ИИ">
+            <Sparkles size={20} />
+          </button>
           <button
             className="icon-btn"
             onClick={() => void refresh(refreshScopeOf(query))}
             aria-label="Обновить"
+            title="Обновить"
           >
-            <RefreshCw size={18} />
+            <RefreshCw size={20} />
+          </button>
+          <button className="icon-btn topbar-settings" onClick={openSettings} aria-label="Настройки">
+            <Settings size={20} />
           </button>
           <button
             className="filter-btn"
@@ -815,36 +865,17 @@ export function NewsApp() {
         >
           Интересы
         </button>
-        {(
-          [
-            ["bookmarks", "Закладки"],
-            ["watch", "Слежение"],
-            ["digest", "Сводка дня"],
-          ] as [FeedView, string][]
-        ).map(([id, label]) => (
+        {VIEWS.map(({ id, label }) => (
           <button
             key={id}
-            className={filters.view === id ? "chip active" : "chip"}
-            onClick={() =>
-              setFilters((current) => ({
-                ...current,
-                view: id,
-                lane: "main",
-                topics: [],
-                tags: [],
-                countries: [],
-                sources: [],
-                mode: null,
-                interests: [],
-                interestSubs: [],
-              }))
-            }
+            className={view === id ? "chip view-chip active" : "chip view-chip"}
+            onClick={() => openShelf(id)}
           >
             {label}
           </button>
         ))}
-        {status ? <span className="status-line">{status}</span> : null}
       </div>
+      {status ? <p className="status-line" role="status">{status}</p> : null}
       {(!filters.view || filters.view === "feed") ? (
       <div className="quick-row">
         {filters.shelf === "interests" ? (
@@ -1041,89 +1072,84 @@ export function NewsApp() {
             {filters.view !== "watch" ? (loadedQuery === query ? cards : []).map((card) => (
               <article
                 key={card.id}
-                className={safeImageUrl(card.imageUrl) ? "news-card" : "news-card no-photo"}
+                className={[
+                  "news-card",
+                  safeImageUrl(card.imageUrl) ? "" : "no-photo",
+                  card.viewed ? "viewed" : "",
+                ].join(" ")}
+                tabIndex={0}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && event.target === event.currentTarget) void openStory(card);
+                }}
                 onPointerDown={() => onPointerDown(card)}
                 onPointerUp={() => onPointerUp(card)}
                 onPointerLeave={() => {
                   if (holdTimer.current) window.clearTimeout(holdTimer.current);
                 }}
               >
-                <div className={safeImageUrl(card.imageUrl) ? "card-photo" : "card-photo is-blank"}>
+                <div className="card-photo">
                   {safeImageUrl(card.imageUrl) ? (
                     <img src={safeImageUrl(card.imageUrl) || ""} alt="" loading="lazy" decoding="async" />
-                  ) : (
-                    <span className="card-fallback">{card.sources[0]?.name || "Сводка"}</span>
-                  )}
-                </div>
-                {card.viewed ? (
-                  <span className="card-viewed" aria-label="Просмотрено">
-                    <Eye size={14} />
-                  </span>
-                ) : null}
-                <div className="card-tools">
-                  <button
-                    className="card-hide"
-                    onPointerDown={(event) => event.stopPropagation()}
-                    onPointerUp={(event) => event.stopPropagation()}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      void hideCard(card);
-                    }}
-                  >
-                    Скрыть
-                  </button>
-                  <button
-                    className="card-hide"
-                    onPointerDown={(event) => event.stopPropagation()}
-                    onPointerUp={(event) => event.stopPropagation()}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      void toggleBookmark(card);
-                    }}
-                  >
-                    {bookmarks.some((item) => item.cardId === card.id) ? "В закладках" : "В закладки"}
-                  </button>
-                  <button
-                    className="card-hide"
-                    onPointerDown={(event) => event.stopPropagation()}
-                    onPointerUp={(event) => event.stopPropagation()}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      setWatchCard(card);
-                    }}
-                  >
-                    Следить
-                  </button>
-                </div>
-                <div className="card-statuses">
-                  {card.opinion ? <span>Мнение</span> : null}
-                  {bookmarks.some((item) => item.cardId === card.id) ? <span>Закладка</span> : null}
-                  {card.sources.some((source) => source.id === "panorama") ? <span>Сатира</span> : null}
-                  {card.attention ? (
-                    <span className="hot">
-                      <Flame size={12} /> Обратите внимание
-                    </span>
                   ) : null}
-                  {card.multiSource ? <span>Несколько изданий</span> : null}
-                  {card.translated ? <span>Перевод</span> : null}
-                  {card.language !== "ru" && !card.translated ? <span>Без перевода</span> : null}
-                  {card.hasOrigin ? <span>Есть источник</span> : null}
                 </div>
-                <div className="card-title">
+                <div className="card-body">
+                  <div className="card-statuses">
+                    {card.attention ? (
+                      <span className="hot">
+                        <Flame size={12} /> Обратите внимание
+                      </span>
+                    ) : null}
+                    {card.opinion ? <span>Мнение</span> : null}
+                    {card.sources.some((source) => source.id === "panorama") ? <span>Сатира</span> : null}
+                  </div>
                   <h2>{card.title}</h2>
+                  {card.summary ? <p className="card-summary">{card.summary}</p> : null}
                   {filters.shelf === "interests" && card.interests?.length ? (
                     <p className="card-tags">
-                      {card.interests.slice(0, 2).map((tag) => INTEREST_LABELS[tag]).join(" · ")}
+                      {card.interests.slice(0, 2).map((tag) => INTEREST_LABELS[tag]).join(", ")}
                     </p>
                   ) : card.tags?.length ? (
                     <p className="card-tags">
                       {card.tags.slice(0, 2).map((tag) => `#${TAG_LABELS[tag]}`).join(" ")}
                     </p>
                   ) : null}
-                  <p>
-                    {card.sources.map((source) => source.name).join(" · ")} · {formatTime(card.publishedAt)}
-                  </p>
-                  {card.summary ? <p className="card-summary">{card.summary}</p> : null}
+                  <div className="card-meta">
+                    <span>
+                      <SourceMarks sources={card.sources} />
+                      {sourceLine(card.sources)}
+                    </span>
+                    <span>{formatTime(card.publishedAt)}</span>
+                    {card.translated ? <span>Перевод</span> : null}
+                    {card.language !== "ru" && !card.translated ? <span>Без перевода</span> : null}
+                    {card.hasOrigin ? <span>Есть источник</span> : null}
+                    {card.viewed ? (
+                      <span>
+                        <Eye size={13} /> Просмотрено
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+                <div
+                  className="card-tools"
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onPointerUp={(event) => event.stopPropagation()}
+                  onClick={(event) => event.stopPropagation()}
+                >
+                  <button className="card-tool" aria-label="Скрыть" title="Скрыть" onClick={() => void hideCard(card)}>
+                    <EyeOff size={18} />
+                  </button>
+                  <button
+                    className="card-tool"
+                    aria-label="В закладки"
+                    title={bookmarks.some((item) => item.cardId === card.id) ? "Убрать из закладок" : "В закладки"}
+                    aria-pressed={bookmarks.some((item) => item.cardId === card.id)}
+                    onClick={() => void toggleBookmark(card)}
+                  >
+                    <Bookmark size={18} />
+                  </button>
+                  <button className="card-tool" aria-label="Следить" title="Следить" onClick={() => setWatchCard(card)}>
+                    <Bell size={18} />
+                  </button>
                 </div>
               </article>
             )) : null}
@@ -1136,13 +1162,7 @@ export function NewsApp() {
 
       {tab === "events" ? (
         <EventsPane
-          onSettings={() => {
-            setSettingsOpen(true);
-            void fetch("/api/settings")
-              .then((response) => readJson<PublicSettings>(response))
-              .then((data) => setSettings(data))
-              .catch(() => undefined);
-          }}
+          onSettings={openSettings}
         />
       ) : null}
 
@@ -1150,13 +1170,7 @@ export function NewsApp() {
         <ChatDock
           hasKey={Boolean(settings?.hasKey)}
           model={settings?.model || ""}
-          onSettings={() => {
-            setSettingsOpen(true);
-            void fetch("/api/settings")
-              .then((response) => readJson<PublicSettings>(response))
-              .then((data) => setSettings(data))
-              .catch(() => undefined);
-          }}
+          onSettings={openSettings}
         />
       ) : null}
 
@@ -1176,19 +1190,22 @@ export function NewsApp() {
       ) : null}
 
       <nav className="tabbar" aria-label="Разделы">
-        <button
-          className={tab === "feed" ? "tab active" : "tab"}
-          onClick={() => {
-            setTab("feed");
-            void loadFeed();
-          }}
-        >
+        <button className={tab === "feed" ? "tab active" : "tab"} onClick={openFeed}>
+          <i>
+            <BookOpen size={20} />
+          </i>
           Лента
         </button>
         <button className={tab === "events" ? "tab active" : "tab"} onClick={() => setTab("events")}>
+          <i>
+            <CalendarDays size={20} />
+          </i>
           Афиша
         </button>
         <button className={tab === "chat" ? "tab active" : "tab"} onClick={() => setTab("chat")}>
+          <i>
+            <MessageSquare size={20} />
+          </i>
           Чат ИИ
         </button>
       </nav>
@@ -1481,6 +1498,16 @@ export function NewsApp() {
             }}
           />
           <div className="story-card">
+            <button
+              className="icon-btn story-close"
+              aria-label="Закрыть"
+              onClick={() => {
+                setStory(null);
+                setStoryLoading(false);
+              }}
+            >
+              <X size={20} />
+            </button>
             {storyLoading ? <p>Открываю новость и готовлю перевод…</p> : null}
             {story ? (
               <>
@@ -1554,9 +1581,6 @@ export function NewsApp() {
                     {story.origin.sourceName}
                   </a>
                 </section>
-                <Button className="round-btn" onClick={() => setStory(null)}>
-                  Закрыть
-                </Button>
               </>
             ) : null}
           </div>
@@ -2107,6 +2131,7 @@ function ChatDock({
               {label}
             </button>
           ))}
+          <span className="chip-split" aria-hidden="true" />
           {(
             [
               ["brief", "Кратко"],

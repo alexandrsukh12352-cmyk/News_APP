@@ -62,6 +62,8 @@
     "@capacitor/app": "^9.0.3",
     "@capacitor/core": "^9.2.1",
     "@electric-sql/pglite": "^0.6.4",
+    "@fontsource-variable/golos-text": "^5.3.1",
+    "@fontsource/pt-serif": "^5.3.1",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
     "fast-xml-parser": "^5.12.1",

@@ -55,7 +55,7 @@ async function createWindow() {
     height: 860,
     minWidth: 900,
     minHeight: 640,
-    backgroundColor: "#f3efe6",
+    backgroundColor: "#edf0f3",
     title: "Сводка",
     frame: false,
     autoHideMenuBar: true,

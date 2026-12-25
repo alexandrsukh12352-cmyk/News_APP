@@ -82,9 +82,6 @@ export function EventsPane({ onSettings }: { onSettings: () => void }) {
   return (
     <div className="events-pane">
       <header className="topbar">
-        <button className="icon-btn topbar-settings" onClick={onSettings} aria-label="Настройки">
-          <Settings size={18} />
-        </button>
         <div className="brand">
           <strong>Афиша</strong>
           <span className="event-count">
@@ -109,6 +106,9 @@ export function EventsPane({ onSettings }: { onSettings: () => void }) {
             ))}
           </select>
         </label>
+        <button className="icon-btn topbar-settings" onClick={onSettings} aria-label="Настройки">
+          <Settings size={20} />
+        </button>
       </header>
 
       <div className="quick-row">

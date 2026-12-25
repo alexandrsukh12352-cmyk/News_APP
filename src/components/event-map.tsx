@@ -167,7 +167,7 @@ export function EventMap({
               style={{
                 left,
                 top,
-                background: event.kind === "meeting" ? "#8a5a4a" : event.kind === "place" ? "#3f6b4e" : "#c46b3a",
+                background: event.kind === "meeting" ? "#8a3ffc" : event.kind === "place" ? "#0f766e" : "#2348c9",
               }}
               aria-label={event.title}
               onClick={() => onPick(event)}
