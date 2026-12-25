@@ -62,7 +62,8 @@ jobs:
         shell: pwsh
         run: |
           $exe = Get-ChildItem dist/Svodka-*.exe | Select-Object -First 1
-          Start-Process -FilePath $exe.FullName
+          $env:ELECTRON_ENABLE_LOGGING = "1"
+          Start-Process -FilePath $exe.FullName -RedirectStandardError app.log -RedirectStandardOutput out.log
           foreach ($attempt in 1..60) {
             Start-Sleep -Seconds 2
             try {
@@ -72,8 +73,10 @@ jobs:
                 Write-Host "Запустилась, источников: $($settings.sources.Count)"
                 exit 0
               }
-            } catch { }
+            } catch { $last = $_ }
           }
+          Write-Host "Последняя ошибка: $last"
+          Get-Content app.log, out.log -ErrorAction SilentlyContinue | Select-Object -Last 60
           Write-Error "Программа не ответила за две минуты"
           exit 1
       - uses: actions/upload-artifact@v5

@@ -1,4 +1,4 @@
-import { readdir, readFile } from "node:fs/promises";
+import { mkdir, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import pg from "pg";
@@ -38,6 +38,8 @@ async function startLocal(): Promise<PGlite> {
     (process.env.NODE_ENV === "production" && process.env.NEWS_DESKTOP === "1"
       ? path.join(process.cwd(), "data")
       : ".pglite");
+  // PGlite creates only the last folder of the path.
+  await mkdir(/*turbopackIgnore: true*/ path.dirname(path.resolve(/*turbopackIgnore: true*/ dataDir)), { recursive: true });
   const db = new PGlite(
     process.env.NODE_ENV === "production" && process.env.NEWS_DESKTOP !== "1"
       ? undefined
