@@ -1833,15 +1833,11 @@ function SettingsPanel({
         {typeof window !== "undefined" &&
         !(window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.() ? (
           <p className="apk-download">
-            Android:{" "}
-            <a href="/Svodka.apk" download="Svodka.apk">
-              скачать Сводка.apk
+            Версия для телефона:{" "}
+            <a href="https://github.com/alexandrsukh12352-cmyk/News_APP/releases/latest" target="_blank" rel="noreferrer">
+              Svodka.apk в последнем релизе
             </a>
-            . На GitHub файл лежит в{" "}
-            <a href="https://github.com/alexandrsukh12352-cmyk/News_APP/blob/main/public/Svodka.apk">
-              News_APP/public/Svodka.apk
-            </a>
-            . Откройте его на телефоне и разрешите установку.
+            . Откройте файл на телефоне и разрешите установку.
           </p>
         ) : null}
         <div className="settings-tabs">

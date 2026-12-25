@@ -1,0 +1,148 @@
+name: Сборка
+
+# Every push is tested and built. A release appears only when main gets a version
+# in package.json that has no release yet: that is what the Windows app updates to.
+on:
+  push:
+    branches: ["**"]
+    paths-ignore: ["**.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      publish: ${{ steps.version.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run lint
+      - id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          publish=false
+          if [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')
+            grep -qxF "v$version" <<< "$tags" || publish=true
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          echo "Версия $version, выпуск релиза: $publish" >> "$GITHUB_STEP_SUMMARY"
+
+  windows:
+    needs: check
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run dist:win -- --publish never
+      # Installed copies update themselves, so a program that does not start must not be released.
+      - name: Проверить, что программа запускается
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem dist/Svodka-*.exe | Select-Object -First 1
+          Start-Process -FilePath $exe.FullName
+          foreach ($attempt in 1..60) {
+            Start-Sleep -Seconds 2
+            try {
+              $page = Invoke-WebRequest http://127.0.0.1:47821/ -TimeoutSec 5
+              $settings = Invoke-RestMethod http://127.0.0.1:47821/api/settings -TimeoutSec 20
+              if ($page.StatusCode -eq 200 -and $settings.sources.Count -gt 0) {
+                Write-Host "Запустилась, источников: $($settings.sources.Count)"
+                exit 0
+              }
+            } catch { }
+          }
+          Write-Error "Программа не ответила за две минуты"
+          exit 1
+      - uses: actions/upload-artifact@v5
+        with:
+          name: windows
+          path: dist/Svodka-*.exe
+          if-no-files-found: error
+
+  android:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - run: npm ci
+      - run: npm run build:mobile
+      - run: npx cap sync android
+      - name: Собрать APK
+        run: |
+          mkdir -p out
+          chmod +x android/gradlew
+          cd android
+          if [ -n "$KEYSTORE" ]; then
+            export ANDROID_KEYSTORE_FILE="$RUNNER_TEMP/release.keystore"
+            base64 -d <<< "$KEYSTORE" > "$ANDROID_KEYSTORE_FILE"
+            ./gradlew --no-daemon assembleRelease
+            rm -f "$ANDROID_KEYSTORE_FILE"
+            cp app/build/outputs/apk/release/app-release.apk ../out/Svodka.apk
+          else
+            # A one-off key: such an APK cannot update an installed one, so it is never released.
+            ./gradlew --no-daemon assembleDebug
+            cp app/build/outputs/apk/debug/app-debug.apk ../out/Svodka-test.apk
+            echo "::warning::Нет секрета ANDROID_KEYSTORE_BASE64: APK собран для проверки и в релиз не попадёт."
+          fi
+      - uses: actions/upload-artifact@v5
+        with:
+          name: android
+          path: out/*.apk
+          if-no-files-found: error
+
+  release:
+    needs: [check, windows, android]
+    if: needs.check.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          path: files
+          merge-multiple: true
+      - name: Выпустить релиз
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          rm -f files/Svodka-test.apk
+          gh release create "v$VERSION" files/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Сводка $VERSION" --generate-notes
