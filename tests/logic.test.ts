@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { translationChunks } from "../src/lib/ai";
 import { classify } from "../src/lib/classify";
-import { dedupeEvents, fromKudago, sortEvents, type DayEvent } from "../src/lib/events";
+import { dedupeEvents, localRange, shareCoordinates, sortEvents, type DayEvent } from "../src/lib/events";
 import { buildMuteModel, isMuted, tiredWords } from "../src/lib/mute";
 import { decodeText } from "../src/lib/net";
 import { importance } from "../src/lib/pipeline";
 import { htmlToText, stripHtml, toParagraphs } from "../src/lib/text";
+import { parseVlEvents, vlSlot } from "../src/lib/vl-afisha";
 import type { ClusterCard } from "../src/lib/types";
 
 const hide = (...titles: string[]) => buildMuteModel(titles.map((title, index) => ({ id: String(index), title, learn: true })));
@@ -87,31 +88,60 @@ test("a widely covered story beats a fresher single one", () => {
   assert.ok(importance(card(4, 5), 1e12) > importance(card(1, 0), 1e12));
 });
 
-test("KudaGo events are placed on the right local day", () => {
-  const day = Date.parse("2026-12-24T21:00:00Z") / 1000; // 25 December in Moscow
-  const event = fromKudago(
-    { id: 1, title: "джаз", categories: ["concert"], dates: [{ start: day + 19 * 3600, end: day + 21 * 3600 }] },
-    day,
-    3,
+const vlBlock = `<li class="event-list__item swiper-slide">
+  <div class="event-list__item-date event-multiple_long">26 дек., 9:00 <span class="event-count">и еще 12</span></div>
+  <a href="/afisha/vladivostok/event/263162"><img data-src="x"></a>
+  <a href="/afisha/vladivostok/events/by-category-city-event">Городские события</a>
+  <script type="application/ld+json">{"@type":"Event","name":"Новогодняя ярмарка","startDate":"2026-12-26","endDate":"2027-01-07","location":{"name":"ЛОТТЕ Отель","address":"ул. Семеновская, 29, Владивосток, Россия"},"image":"https:\\/\\/static.vl.ru\\/afisha\\/1_big"}</script></li>
+  <li class="event-list__item_empty"></li>`;
+
+test("VL.ru cards are read with section, time and sessions", () => {
+  const [item, ...rest] = parseVlEvents(vlBlock);
+  assert.equal(rest.length, 0);
+  assert.deepEqual(
+    [item.id, item.sub, item.time, item.moreSessions, item.address, item.image],
+    ["263162", "fair", "09:00", 12, "ул. Семеновская, 29", "https://static.vl.ru/afisha/1_217x295"],
   );
-  assert.equal(event?.when, "19:00");
-  assert.equal(event?.lane, "stage");
-  const past = fromKudago({ id: 2, title: "было", dates: [{ start: day - 7200, end: day - 3600 }] }, day, 3);
-  assert.equal(past, null);
-  const long = fromKudago({ id: 3, title: "выставка", dates: [{ start: day - 9e5, end: day + 9e5 }] }, day, 3);
-  assert.match(long?.when || "", /^идёт до/);
+  const day = (from: string, to = from) => ({ from, to });
+  assert.equal(vlSlot(item, day("2026-12-25")), null);
+  assert.equal(vlSlot(item, day("2026-12-26"))?.when, "09:00");
+  assert.equal(vlSlot(item, day("2026-12-26", "2026-12-27"))?.when, "26.12, 09:00");
+  assert.equal(vlSlot(item, day("2026-12-28"))?.when, "сеансы до 07.01");
+  assert.equal(vlSlot({ ...item, moreSessions: 0 }, day("2026-12-28")), null);
+  assert.equal(vlSlot({ ...item, time: "" }, day("2026-12-28"))?.when, "до 07.01");
 });
 
-test("the same show from two sources is listed once, timed events go first", () => {
+test("VL.ru events borrow map coordinates by address", () => {
+  const event = (address: string, lat: number | null) => ({ address, lat, lon: lat }) as DayEvent;
+  const list = shareCoordinates([event("Светланская ул., 15", 43), event("ул. Светланская, 15", null), event("ул. Светланская, 150", null)]);
+  assert.deepEqual(list.map((item) => item.lat), [43, 43, null]);
+});
+
+test("the same show is listed once, what is still ahead goes first", () => {
   const event = (over: Partial<DayEvent>) =>
-    ({ kind: "event", title: "Щелкунчик", when: "19:00", startsAt: "19:00", venue: "", address: "", ...over }) as DayEvent;
+    ({ id: `${over.title}${over.address}${over.startsAt}`, kind: "event", title: "Щелкунчик", when: "", startsAt: "2026-12-25T19:00", venue: "", address: "", ...over }) as DayEvent;
   const list = sortEvents(
     dedupeEvents([
       event({ title: "Площадка", kind: "place", startsAt: null }),
+      event({ title: "Завтрашний", startsAt: "2026-12-26T10:00" }),
       event({ address: "Театральная пл., 1" }),
-      event({ title: "«Щелкунчик»", startsAt: "2026-12-25T19:00:00+03:00", when: "сегодня, 19:00" }),
-      event({ title: "Лекция", startsAt: "12:00" }),
+      event({ title: "«Щелкунчик»", startsAt: "2026-12-25T19:00:00+03:00" }),
+      event({ title: "Выставка", startsAt: "2026-12-25" }),
+      event({ title: "Утренний", startsAt: "2026-12-25T09:00" }),
+      event({ title: "Лекция", startsAt: "2026-12-25T16:00" }),
     ]),
+    "2026-12-25T12:00",
   );
-  assert.deepEqual(list.map((item) => item.title), ["Лекция", "Щелкунчик", "Площадка"]);
+  assert.deepEqual(
+    list.map((item) => item.title),
+    ["Лекция", "Щелкунчик", "Выставка", "Утренний", "Завтрашний", "Площадка"],
+  );
+});
+
+test("periods follow the local calendar", () => {
+  const friday = Date.parse("2026-12-25T20:00:00Z");
+  assert.deepEqual(localRange(3, "today", friday), { from: "2026-12-25", to: "2026-12-25" });
+  assert.deepEqual(localRange(10, "today", friday), { from: "2026-12-26", to: "2026-12-26" });
+  assert.deepEqual(localRange(3, "weekend", friday), { from: "2026-12-26", to: "2026-12-27" });
+  assert.deepEqual(localRange(3, "week", friday), { from: "2026-12-25", to: "2026-12-31" });
 });

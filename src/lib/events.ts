@@ -1,7 +1,9 @@
-import { cityById, SPONTANNO_SUBS } from "./event-tree";
+import { CITY, SPONTANNO_SUBS } from "./event-tree";
 import { applyEventFilters } from "./event-filter";
+import { safeImageUrl } from "./image-url";
 import { outboundFetch } from "./net";
 import { stripHtml } from "./text";
+import { loadVlPages, vlSlot, type VlFilm, type VlItem } from "./vl-afisha";
 
 export { applyEventFilters };
 
@@ -24,11 +26,13 @@ export type DayEvent = {
   group: string;
   sub: string;
   kind: "event" | "meeting" | "place";
+  image?: string | null;
 };
 
+export type EventPeriod = "today" | "tomorrow" | "weekend" | "week";
+
 export type EventQuery = {
-  city: string;
-  when: "today" | "tomorrow";
+  when: EventPeriod;
   lane?: string;
   group?: string;
   sub?: string;
@@ -41,29 +45,33 @@ const cache = new Map<string, { at: number; events: DayEvent[]; note: string }>(
 export type EventSnapshot = {
   events: DayEvent[];
   note: string;
-  city: ReturnType<typeof cityById>;
   done: boolean;
 };
 
 export async function loadEvents(
   query: EventQuery,
   onUpdate?: (snapshot: EventSnapshot) => void,
-): Promise<{ events: DayEvent[]; note: string; city: ReturnType<typeof cityById> }> {
-  const city = cityById(query.city);
-  const key = `${city.id}|${query.when}`;
+): Promise<{ events: DayEvent[]; note: string }> {
+  const city = CITY;
+  const range = localRange(city.utc, query.when);
+  const key = `${range.from}|${range.to}`;
   const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < 10 * 60 * 1000) {
+  if (hit && Date.now() - hit.at < (hit.note ? 2 : 20) * 60_000) {
     const events = applyEventFilters(hit.events, query);
-    onUpdate?.({ events, note: hit.note, city, done: true });
-    return { events, note: hit.note, city };
+    onUpdate?.({ events, note: hit.note, done: true });
+    return { events, note: hit.note };
   }
 
   const notes: string[] = [];
   const events: DayEvent[] = [];
   const spontanno = [...SPONTANNO_SUBS];
+  let published = 0;
   const publish = (done: boolean) => {
-    const ready = sortEvents(dedupeEvents(events));
-    onUpdate?.({ events: applyEventFilters(ready, query), note: notes.join(" "), city, done });
+    // Each snapshot carries the whole list, so a big city must not send one per page.
+    if (!done && Date.now() - published < 700) return [];
+    published = Date.now();
+    const ready = sortEvents(shareCoordinates(dedupeEvents(events)), localNow(city.utc));
+    onUpdate?.({ events: applyEventFilters(ready, query), note: notes.join(" "), done });
     return ready;
   };
 
@@ -75,7 +83,8 @@ export async function loadEvents(
       publish(false);
     })
       .then((result) => {
-        if (result.partial) notes.push("СПОНТАННО успел отдать не все страницы.");
+        if (result.partial) notes.push("Показана часть событий: их очень много. Уточните день или категорию.");
+        if (result.failed) notes.push("Часть афиши не загрузилась. Обновите список чуть позже.");
         publish(false);
       })
       .catch(() => {
@@ -84,8 +93,10 @@ export async function loadEvents(
       }),
   );
 
-  jobs.push(
-    loadMeetings(city, query.when)
+  // Meetings are published by weekday, so they fit a single day only.
+  const singleDay = query.when === "today" || query.when === "tomorrow" ? query.when : null;
+  if (singleDay) jobs.push(
+    loadMeetings(city, singleDay)
       .then((rows) => {
         events.push(...rows);
         publish(false);
@@ -109,7 +120,7 @@ export async function loadEvents(
   );
 
   jobs.push(
-    loadKassir(city.id, query)
+    loadKassir(query)
       .then((rows) => {
         events.push(...rows);
         publish(false);
@@ -120,87 +131,88 @@ export async function loadEvents(
       }),
   );
 
-  if (KUDAGO_CITIES[city.id]) {
-    jobs.push(
-      loadKudago(city.id, query.when, (batch) => {
-        events.push(...batch);
+  const today = localRange(city.utc, "today").from;
+  jobs.push(
+    loadVlPages(
+      // More day pages add little: the category pages already list what is ahead.
+      range.from === range.to ? [range.from] : [range.from, nextDay(range.from)],
+      (items, pageDay) => {
+        events.push(...items.flatMap((item) => fromVl(item, range, pageDay) ?? []));
         publish(false);
-      }).catch(() => {
-        notes.push("Афиша KudaGo сейчас не ответила.");
-        publish(false);
+      },
+      (films) => {
+        if (today >= range.from && today <= range.to) events.push(...films.map((film) => fromVlFilm(film, today)));
+      },
+    )
+      .then(({ failed }) => {
+        if (failed) notes.push("Часть разделов VL.ru не загрузилась.");
+      })
+      .catch(() => {
+        notes.push("Афиша VL.ru сейчас не ответила.");
       }),
-    );
-  }
-
-  if (city.id === "vladivostok") {
-    jobs.push(
-      loadVlAfisha(query)
-        .then((rows) => {
-          events.push(...rows);
-          publish(false);
-        })
-        .catch(() => {
-          notes.push("Афиша VL.ru сейчас не ответила.");
-          publish(false);
-        }),
-    );
-  }
+  );
 
   await Promise.all(jobs);
 
   const ready = publish(true);
   const note = notes.join(" ");
   cache.set(key, { at: Date.now(), events: ready, note });
-  return { events: applyEventFilters(ready, query), note, city };
+  return { events: applyEventFilters(ready, query), note };
 }
+
+const SPONTANNO_BUDGET_MS = 25_000;
 
 async function loadSpontanno(
   cityName: string,
   query: EventQuery,
   categories: string[],
   onBatch?: (batch: DayEvent[]) => void,
-): Promise<{ events: DayEvent[]; partial: boolean }> {
+): Promise<{ events: DayEvent[]; partial: boolean; failed: boolean }> {
   const events: DayEvent[] = [];
-  const pending = categories.length ? [...categories] : [""];
+  const pending = [...categories];
   const started = Date.now();
   let partial = false;
+  let failed = 0;
+
+  async function loadPage(category: string, cursor?: string) {
+    const args = { city: cityName, when: query.when, limit: 20, categories: [category], ...(cursor ? { cursor } : {}) };
+    try {
+      return await callSpontanno("search_events", args);
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      return callSpontanno("search_events", args);
+    }
+  }
 
   async function worker() {
-    while (pending.length) {
-      if (Date.now() - started > 20000) {
-        partial = true;
-        return;
-      }
-      const category = pending.shift();
-      if (category == null) return;
+    for (let category = pending.shift(); category; category = pending.shift()) {
       let cursor: string | undefined;
-      for (let page = 0; page < 12; page += 1) {
-        if (Date.now() - started > 20000) {
-          partial = true;
-          return;
+      try {
+        for (let page = 0; page < 15; page += 1) {
+          if (Date.now() - started > SPONTANNO_BUDGET_MS) {
+            partial = true;
+            return;
+          }
+          const payload = await loadPage(category, cursor);
+          const batch = (Array.isArray(payload.events) ? payload.events : []).map((item) =>
+            fromSpontanno(item as Record<string, unknown>, query.when),
+          );
+          events.push(...batch);
+          if (batch.length) onBatch?.(batch);
+          cursor = typeof payload.next_cursor === "string" ? payload.next_cursor : undefined;
+          if (!cursor || batch.length === 0) break;
+          if (page === 14) partial = true;
         }
-        const args: Record<string, unknown> = {
-          city: cityName,
-          when: query.when,
-          limit: 20,
-        };
-        if (category) args.categories = [category];
-        if (cursor) args.cursor = cursor;
-        const payload = await callSpontanno("search_events", args);
-        const batch = (Array.isArray(payload.events) ? payload.events : []).map((item) =>
-          fromSpontanno(item as Record<string, unknown>),
-        );
-        events.push(...batch);
-        if (batch.length) onBatch?.(batch);
-        cursor = typeof payload.next_cursor === "string" ? payload.next_cursor : undefined;
-        if (!cursor || batch.length === 0) break;
-        if (page === 11) partial = true;
+      } catch {
+        // One category failing must not drop the others.
+        failed += 1;
       }
     }
   }
 
-  await Promise.all([worker(), worker(), worker(), worker(), worker(), worker()]);
-  return { events, partial };
+  await Promise.all(Array.from({ length: 6 }, worker));
+  if (failed && !events.length) throw new Error("spontanno");
+  return { events, partial, failed: failed > 0 };
 }
 
 async function callSpontanno(name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -225,12 +237,13 @@ async function callSpontanno(name: string, args: Record<string, unknown>): Promi
     .map((line) => line.replace(/^data:\s*/, "").trim())
     .find((line) => line.startsWith("{"));
   const body = JSON.parse(jsonLine || text) as {
-    result?: { structuredContent?: Record<string, unknown> };
+    result?: { structuredContent?: Record<string, unknown>; isError?: boolean };
   };
-  return body.result?.structuredContent ?? {};
+  if (!body.result?.structuredContent || body.result.isError) throw new Error("spontanno");
+  return body.result.structuredContent;
 }
 
-function fromSpontanno(item: Record<string, unknown>): DayEvent {
+function fromSpontanno(item: Record<string, unknown>, period: EventPeriod): DayEvent {
   const categories = Array.isArray(item.categories) ? item.categories : [];
   const first = categories[0] as { slug?: string; name?: string } | undefined;
   const sub = first?.slug || "other";
@@ -241,15 +254,18 @@ function fromSpontanno(item: Record<string, unknown>): DayEvent {
   return {
     id: `sp-${String(item.id || item.title)}`,
     title: String(item.title || "Событие"),
-    when: String(item.when || "время не указано"),
-    startsAt: typeof item.starts_at === "string" ? item.starts_at : null,
+    // "25 дек, 19:00": the date is noise when a single day is chosen.
+    when: String(item.when || "время не указано").replace(period === "today" || period === "tomorrow" ? /^(?:\d+ [а-я]+|сегодня|завтра), /i : "", ""),
+    startsAt:
+      typeof item.starts_at === "string" ? (item.all_day ? item.starts_at.slice(0, 10) : item.starts_at) : null,
     venue: venue.name || "Место не указано",
     address: venue.address || "",
     lat: typeof venue.lat === "number" ? venue.lat : null,
     lon: typeof venue.lon === "number" ? venue.lon : null,
     price: price.text || (free ? "Бесплатно" : "Цена не указана"),
     free,
-    summary: String(item.description || item.summary || first?.name || ""),
+    summary: stripHtml(String(item.teaser || first?.name || "")),
+    image: safeImageUrl(typeof item.image === "string" ? item.image : null),
     worth: worthText(free, price.text, false),
     url: String(item.url || "https://spontanno.space"),
     source: "СПОНТАННО",
@@ -356,132 +372,8 @@ async function loadPlaces(city: { lat: number; lon: number }, subs: string[]): P
     });
 }
 
-const KUDAGO_CITIES: Record<string, string> = {
-  moscow: "msk",
-  spb: "spb",
-  ekb: "ekb",
-  kzn: "kzn",
-  nnv: "nnv",
-};
-
-const KUDAGO_SUBS: Record<string, string> = {
-  concert: "music",
-  theater: "theatre",
-  exhibition: "exhibition",
-  party: "party",
-  festival: "festival",
-  kids: "kids",
-  education: "lecture",
-  tour: "tour",
-  cinema: "cinema",
-  comedy: "standup",
-  circus: "circus",
-  "stand-up": "standup",
-  recreation: "outdoor",
-  quest: "games",
-  games: "games",
-  photo: "art",
-};
-
-const KUDAGO_PAGE = 100;
-const KUDAGO_MAX_PAGES = 8;
-
-type KudagoEvent = {
-  id: number;
-  title?: string;
-  short_title?: string;
-  description?: string;
-  dates?: { start?: number; end?: number }[];
-  place?: { title?: string; address?: string; coords?: { lat?: number; lon?: number } } | null;
-  price?: string;
-  is_free?: boolean;
-  categories?: string[];
-  site_url?: string;
-};
-
-async function loadKudago(cityId: string, when: "today" | "tomorrow", onBatch: (batch: DayEvent[]) => void) {
-  const utc = cityById(cityId).utc;
-  const dayStart = Date.parse(`${localDay(cityId, when)}T00:00:00Z`) / 1000 - utc * 3600;
-  const page = async (number: number) => {
-    const url = new URL("https://kudago.com/public-api/v1.4/events/");
-    url.search = new URLSearchParams({
-      lang: "ru",
-      location: KUDAGO_CITIES[cityId],
-      actual_since: String(dayStart),
-      actual_until: String(dayStart + 86400),
-      page_size: String(KUDAGO_PAGE),
-      page: String(number),
-      fields: "id,title,short_title,description,dates,place,price,is_free,categories,site_url",
-      expand: "place",
-      text_format: "text",
-    }).toString();
-    const response = await outboundFetch(url.toString(), { timeoutMs: 15000, headers: { accept: "application/json" } });
-    if (!response.ok) throw new Error("kudago");
-    const body = (await response.json()) as { count?: number; results?: KudagoEvent[] };
-    onBatch((body.results || []).flatMap((item) => fromKudago(item, dayStart, utc) ?? []));
-    return body.count || 0;
-  };
-  const pages = Math.min(KUDAGO_MAX_PAGES, Math.ceil((await page(1)) / KUDAGO_PAGE));
-  await Promise.all(Array.from({ length: Math.max(0, pages - 1) }, (_, index) => page(index + 2)));
-}
-
-/** dayStart is the local midnight as a UTC timestamp in seconds. */
-export function fromKudago(item: KudagoEvent, dayStart: number, utc: number): DayEvent | null {
-  const slot = (item.dates || []).find(
-    (date) => (date.start || 0) < dayStart + 86400 && (date.end || date.start || 0) >= dayStart,
-  );
-  const title = item.short_title || item.title || "";
-  if (!slot || !title || item.categories?.includes("stock") || item.categories?.includes("shopping")) return null;
-  const local = (seconds: number) => new Date((seconds + utc * 3600) * 1000).toISOString();
-  const startsToday = (slot.start || 0) >= dayStart;
-  const clock = startsToday ? local(slot.start || 0).slice(11, 16) : "";
-  const timed = clock && clock !== "00:00";
-  const end = slot.end || 0;
-  const until =
-    end > dayStart + 86400 && end < dayStart + 366 * 86400
-      ? `идёт до ${local(end).slice(8, 10)}.${local(end).slice(5, 7)}`
-      : "в течение дня";
-  const sub = item.categories?.map((slug) => KUDAGO_SUBS[slug]).find(Boolean) || "other";
-  const free = Boolean(item.is_free);
-  return {
-    id: `kg-${item.id}`,
-    title: title[0].toUpperCase() + title.slice(1),
-    when: timed ? clock : until,
-    startsAt: timed ? clock : null,
-    venue: item.place?.title || "Место не указано",
-    address: item.place?.address || "",
-    lat: item.place?.coords?.lat ?? null,
-    lon: item.place?.coords?.lon ?? null,
-    price: free ? "Бесплатно" : item.price || "Цена не указана",
-    free,
-    summary: stripHtml(item.description || ""),
-    worth: worthText(free, item.price, false),
-    url: item.site_url || "https://kudago.com",
-    source: "KudaGo",
-    ...placeOf(sub),
-    sub,
-    kind: "event",
-  };
-}
-
-const KASSIR_HOSTS: Record<string, string> = {
-  moscow: "msk",
-  spb: "spb",
-  ekb: "ekb",
-  kzn: "kzn",
-  nnv: "nn",
-  nsk: "nsk",
-  rostov: "rnd",
-  perm: "perm",
-  krd: "krd",
-  kaliningrad: "kgd",
-  voronezh: "vrn",
-  vladivostok: "vl",
-};
-
-async function loadKassir(cityId: string, query: EventQuery): Promise<DayEvent[]> {
-  const host = KASSIR_HOSTS[cityId];
-  if (!host) return [];
+async function loadKassir(query: EventQuery): Promise<DayEvent[]> {
+  const host = "vl";
   const response = await outboundFetch(`https://${host}.kassir.ru/`, {
     timeoutMs: 18000,
     headers: { accept: "text/html", "user-agent": "Mozilla/5.0" },
@@ -489,12 +381,12 @@ async function loadKassir(cityId: string, query: EventQuery): Promise<DayEvent[]
   if (!response.ok) throw new Error("kassir");
   const finalHost = hostOf(response.url);
   if (finalHost && finalHost !== `${host}.kassir.ru`) return [];
-  const day = localDay(cityId, query.when);
+  const range = localRange(CITY.utc, query.when);
   const html = await response.text();
   const events: DayEvent[] = [];
   for (const item of jsonLdEvents(html)) {
     const start = String(item.startDate || "");
-    if (!start.startsWith(day)) continue;
+    if (!start || start.slice(0, 10) < range.from || start.slice(0, 10) > range.to) continue;
     const location = item.location && typeof item.location === "object" ? (item.location as Record<string, unknown>) : {};
     const offer = item.offers && typeof item.offers === "object" ? (item.offers as Record<string, unknown>) : {};
     const priceValue = typeof offer.price === "number" ? offer.price : Number(offer.price);
@@ -505,8 +397,8 @@ async function loadKassir(cityId: string, query: EventQuery): Promise<DayEvent[]
     events.push({
       id: `ks-${String(item.url || item.name)}`,
       title: String(item.name || "Событие"),
-      when: clock || "время не указано",
-      startsAt: clock || null,
+      when: range.from === range.to ? clock || "время не указано" : `${start.slice(8, 10)}.${start.slice(5, 7)} ${clock}`.trim(),
+      startsAt: start.slice(0, 16),
       venue: String(location.name || "Место не указано"),
       address: String(location.address || "").replace(/\s+/g, " ").trim(),
       lat: null,
@@ -526,52 +418,70 @@ async function loadKassir(cityId: string, query: EventQuery): Promise<DayEvent[]
   return events;
 }
 
-async function loadVlAfisha(query: EventQuery): Promise<DayEvent[]> {
-  let response: Response | null = null;
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    try {
-      response = await outboundFetch("https://www.vl.ru/afisha/vladivostok", {
-        timeoutMs: 18000,
-        headers: { accept: "text/html", "user-agent": "Mozilla/5.0" },
-      });
-      if (response.ok) break;
-    } catch {
-      response = null;
-    }
+function nextDay(day: string): string {
+  return new Date(Date.parse(`${day}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+}
+
+function fromVl(item: VlItem, range: { from: string; to: string }, pageDay: string): DayEvent | null {
+  const slot = vlSlot(item, range, pageDay);
+  if (!slot) return null;
+  return {
+    id: `vl-${item.id}`,
+    title: item.title,
+    ...slot,
+    venue: item.venue,
+    address: item.address,
+    lat: null,
+    lon: null,
+    price: "",
+    free: false,
+    summary: "",
+    worth: item.moreSessions ? `Ещё сеансов: ${item.moreSessions}.` : "",
+    url: item.url,
+    source: "VL.ru",
+    ...placeOf(item.sub),
+    sub: item.sub,
+    kind: "event",
+    image: item.image,
+  };
+}
+
+function fromVlFilm(film: VlFilm, today: string): DayEvent {
+  return {
+    id: `kino-${film.id}`,
+    title: film.title,
+    when: film.time || "сегодня",
+    startsAt: film.time ? `${today}T${film.time.padStart(5, "0")}` : today,
+    venue: film.cinema ? `Кинотеатр «${film.cinema}»` : "Кинотеатры города",
+    address: "",
+    lat: null,
+    lon: null,
+    price: "",
+    free: false,
+    summary: "Указан ближайший сеанс. Все сеансы и билеты — на kino.vl.ru.",
+    worth: "",
+    url: film.url,
+    source: "VL.ru",
+    ...placeOf("cinema"),
+    sub: "cinema",
+    kind: "event",
+    image: film.image,
+  };
+}
+
+/** VL.ru gives addresses without coordinates. Other sources often know the same address. */
+export function shareCoordinates(events: DayEvent[]): DayEvent[] {
+  const key = (address: string) => {
+    const match = address.toLowerCase().replace(/ё/g, "е").match(/([а-я-]{5,})[^а-я\d]*(?:ул\.?|улица|пр-т|проспект)?[,\s]*(\d+[а-я]?)(?![а-я])/);
+    return match ? `${match[1]} ${match[2]}` : "";
+  };
+  const known = new Map<string, { lat: number; lon: number }>();
+  for (const { address, lat, lon } of events) {
+    if (lat != null && lon != null && key(address)) known.set(key(address), { lat, lon });
   }
-  if (!response?.ok) throw new Error("vl");
-  const day = localDay("vladivostok", query.when);
-  const html = await response.text();
-  const events: DayEvent[] = [];
-  for (const item of jsonLdEvents(html)) {
-    const start = String(item.startDate || "").slice(0, 10);
-    const end = String(item.endDate || start).slice(0, 10);
-    if (!start || day < start || day > end) continue;
-    const location = item.location && typeof item.location === "object" ? (item.location as Record<string, unknown>) : {};
-    const sub = vlSub(String(item.name || ""), String(item["@type"] || ""));
-    const place = placeOf(sub);
-    events.push({
-      id: `vl-${String(item.name)}-${start}`,
-      title: String(item.name || "Событие"),
-      when: start === day ? (query.when === "today" ? "сегодня в афише" : "завтра в афише") : "идёт в эти дни",
-      startsAt: null,
-      venue: String(location.name || "Место не указано"),
-      address: String(location.address || ""),
-      lat: null,
-      lon: null,
-      price: "Цена не указана",
-      free: false,
-      summary: String(item.description || "Описание и время лучше открыть на странице площадки."),
-      worth: "Время и цену VL.ru в этой карточке не указал. Их лучше сверить на странице площадки.",
-      url: String(location.url || "https://www.vl.ru/afisha/vladivostok"),
-      source: "VL.ru",
-      lane: place.lane,
-      group: place.group,
-      sub,
-      kind: "event",
-    });
-  }
-  return events;
+  return events.map((event) =>
+    event.lat == null && known.has(key(event.address)) ? { ...event, ...known.get(key(event.address)) } : event,
+  );
 }
 
 function jsonLdEvents(html: string): Array<Record<string, unknown>> {
@@ -610,20 +520,18 @@ function kassirSub(url: string): string {
   return "other";
 }
 
-function vlSub(title: string, type: string): string {
-  const hay = `${title} ${type}`.toLowerCase();
-  if (hay.includes("концерт") || hay.includes("music")) return "music";
-  if (hay.includes("спектакл") || hay.includes("театр")) return "theatre";
-  if (hay.includes("выстав")) return "exhibition";
-  if (hay.includes("мастер")) return "workshop";
-  if (hay.includes("дет") || hay.includes("ёлк") || hay.includes("елк")) return "kids";
-  if (hay.includes("фитнес") || hay.includes("спорт")) return "sport";
-  return "other";
+export function localNow(utc: number, at = Date.now()): string {
+  return new Date(at + utc * 3_600_000).toISOString().slice(0, 16);
 }
 
-function localDay(cityId: string, when: "today" | "tomorrow"): string {
-  const now = new Date(Date.now() + cityById(cityId).utc * 3600 * 1000 + (when === "tomorrow" ? 86400000 : 0));
-  return now.toISOString().slice(0, 10);
+/** First and last local day of the period, both included. */
+export function localRange(utc: number, when: EventPeriod, at = Date.now()): { from: string; to: string } {
+  const day = (offset: number) => localNow(utc, at + offset * 86_400_000).slice(0, 10);
+  if (when === "today") return { from: day(0), to: day(0) };
+  if (when === "tomorrow") return { from: day(1), to: day(1) };
+  if (when === "week") return { from: day(0), to: day(6) };
+  const saturday = 6 - new Date(`${day(0)}T00:00:00Z`).getUTCDay();
+  return { from: day(saturday), to: day(saturday + 1) };
 }
 
 function hostOf(url: string): string {
@@ -639,22 +547,31 @@ export function dedupeEvents(events: DayEvent[]): DayEvent[] {
   const seen = new Set<string>();
   return events.filter((event) => {
     // Sources write addresses differently, so the same show is matched by title and start time.
-    const spot = event.startsAt && event.kind === "event" ? "" : plain(event.address || event.venue);
-    const key = [event.kind, plain(event.title), clockOf(event) || event.when, spot].join("|");
-    if (seen.has(key)) return false;
-    seen.add(key);
+    const timed = event.kind === "event" && event.startsAt?.includes("T");
+    const key = [
+      event.kind,
+      plain(event.title),
+      timed ? event.startsAt?.slice(0, 16) : event.when,
+      timed ? "" : plain(event.address || event.venue),
+    ].join("|");
+    // Day pages load first and know the exact time, so the first copy of an id is kept.
+    if (seen.has(key) || seen.has(event.id)) return false;
+    seen.add(key).add(event.id);
     return true;
   });
 }
 
-function clockOf(event: DayEvent): string {
-  return event.startsAt?.match(/(?:^|T)(\d{2}:\d{2})/)?.[1] || "";
-}
-
-/** Timed events first and in order, then what runs all day, then plain places on the map. */
-export function sortEvents(events: DayEvent[]): DayEvent[] {
-  const rank = (event: DayEvent) => (event.kind === "place" ? 3 : event.kind === "meeting" ? 2 : clockOf(event) ? 0 : 1);
-  return events.sort((a, b) => rank(a) - rank(b) || clockOf(a).localeCompare(clockOf(b)));
+/** By day; inside a day what is still ahead goes first, then all-day events, then what has already begun. */
+export function sortEvents(events: DayEvent[], now: string): DayEvent[] {
+  const key = (event: DayEvent) => {
+    if (event.kind !== "event") return `~${event.kind}${event.startsAt || ""}`;
+    const start = event.startsAt || "";
+    const day = start.slice(0, 10) < now.slice(0, 10) ? now.slice(0, 10) : start.slice(0, 10);
+    const rank = !start.includes("T") ? 1 : start.slice(0, 16) < now ? 2 : 0;
+    return `${day}|${rank}|${start.slice(11, 16)}`;
+  };
+  const keys = new Map(events.map((event) => [event, key(event)]));
+  return events.sort((a, b) => ((keys.get(a) || "") < (keys.get(b) || "") ? -1 : keys.get(a) === keys.get(b) ? 0 : 1));
 }
 
 function placeOf(sub: string): { lane: string; group: string } {
@@ -668,6 +585,8 @@ function placeOf(sub: string): { lane: string; group: string } {
     cinema: { lane: "stage", group: "screen" },
     exhibition: { lane: "stage", group: "show" },
     art: { lane: "stage", group: "show" },
+    fair: { lane: "city", group: "town" },
+    cityevent: { lane: "city", group: "town" },
     party: { lane: "night", group: "parties" },
     nightclub: { lane: "night", group: "clubs" },
     sport: { lane: "sport", group: "matches" },

@@ -5,18 +5,27 @@ import { Search, Settings, SlidersHorizontal, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { EventMap } from "@/components/event-map";
-import { EVENT_CITIES, EVENT_TREE, cityById } from "@/lib/event-tree";
+import { CITY, EVENT_TREE } from "@/lib/event-tree";
 import { applyEventFilters } from "@/lib/event-filter";
-import type { DayEvent } from "@/lib/events";
+import type { DayEvent, EventPeriod } from "@/lib/events";
+import { toParagraphs } from "@/lib/text";
+import type { VlDetails } from "@/lib/vl-afisha";
 
 const PAGE = 24;
 
+const PERIODS: { id: EventPeriod; label: string; count: string }[] = [
+  { id: "today", label: "Сегодня", count: "на сегодня" },
+  { id: "tomorrow", label: "Завтра", count: "на завтра" },
+  { id: "weekend", label: "Выходные", count: "на выходные" },
+  { id: "week", label: "Неделя", count: "на неделю" },
+];
+
 export function EventsPane({ onSettings }: { onSettings: () => void }) {
-  const [city, setCity] = useState("moscow");
-  const [when, setWhen] = useState<"today" | "tomorrow">("today");
+  const [when, setWhen] = useState<EventPeriod>("today");
   const [lane, setLane] = useState<string | null>(null);
   const [sub, setSub] = useState<string | null>(null);
   const [freeOnly, setFreeOnly] = useState(false);
+  const [detailsById, setDetailsById] = useState<Record<string, VlDetails | null>>({});
   const [filterOpen, setFilterOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [events, setEvents] = useState<DayEvent[]>([]);
@@ -24,10 +33,9 @@ export function EventsPane({ onSettings }: { onSettings: () => void }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [picked, setPicked] = useState<DayEvent | null>(null);
-  const [pageState, setPageState] = useState({ key: "moscow|today|||false|", visible: PAGE });
+  const [pageState, setPageState] = useState({ key: "today|||false|", visible: PAGE });
   const listRef = useRef<HTMLDivElement>(null);
 
-  const selectedCity = cityById(city);
   const laneDef = EVENT_TREE.find((item) => item.id === lane) || null;
   const subDef = laneDef?.groups.flatMap((item) => item.subs).find((item) => item.id === sub) || null;
   const chooseLane = (id: string | null) => {
@@ -42,24 +50,41 @@ export function EventsPane({ onSettings }: { onSettings: () => void }) {
   const shown = useMemo(
     () =>
       applyEventFilters(events, {
-        city,
         when,
         lane: lane || undefined,
         sub: sub || undefined,
         freeOnly,
         query: query.trim() || undefined,
       }),
-    [events, city, when, lane, sub, freeOnly, query],
+    [events, when, lane, sub, freeOnly, query],
   );
-  const filterKey = `${city}|${when}|${lane || ""}|${sub || ""}|${freeOnly}|${query}`;
+  // Many venues come without coordinates, and an empty map only takes space.
+  const hasPoints = shown.some((event) => event.lat != null);
+  const filterKey = `${when}|${lane || ""}|${sub || ""}|${freeOnly}|${query}`;
   const visible = pageState.key === filterKey ? pageState.visible : PAGE;
+  const vlId = picked?.id.match(/^vl-(\d+)$/)?.[1] || "";
+  const details = vlId ? detailsById[vlId] || null : null;
+  const loadingDetails = Boolean(vlId) && !(vlId in detailsById);
+  useEffect(() => {
+    if (!loadingDetails) return;
+    let cancelled = false;
+    void fetch(`/api/event-details?id=${vlId}`)
+      .then((response) => (response.ok ? (response.json() as Promise<VlDetails>) : null))
+      .catch(() => null)
+      .then((data) => {
+        if (!cancelled) setDetailsById((current) => ({ ...current, [vlId]: data }));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [vlId, loadingDetails]);
   const pickEvent = useCallback((event: DayEvent | null) => {
     setPicked((current) => (event && current?.id === event.id ? null : event));
   }, []);
 
   useEffect(() => {
     let cancelled = false;
-    const cacheKey = `svodka-events:${city}:${when}:${new Date().toISOString().slice(0, 10)}`;
+    const cacheKey = `svodka-events:${when}:${new Date().toISOString().slice(0, 10)}`;
     void Promise.resolve().then(() => {
       if (cancelled) return;
       const cached = readEventCache(cacheKey);
@@ -68,7 +93,7 @@ export function EventsPane({ onSettings }: { onSettings: () => void }) {
       setNote(cached?.note || "");
       setEvents(cached?.events || []);
       setLoading(!cached);
-      return readEventStream(`/api/events?city=${encodeURIComponent(city)}&when=${when}&stream=1`, (snapshot) => {
+      return readEventStream(`/api/events?when=${when}&stream=1`, (snapshot) => {
         if (cancelled) return;
         setEvents(snapshot.events);
         setNote(snapshot.note);
@@ -87,36 +112,19 @@ export function EventsPane({ onSettings }: { onSettings: () => void }) {
     return () => {
       cancelled = true;
     };
-  }, [city, when]);
+  }, [when]);
 
   return (
     <div className="events-pane">
-      <header className="topbar">
+      <header className="topbar events-topbar">
         <div className="brand">
           <strong>Афиша</strong>
           <span className="event-count">
             {loading && shown.length === 0
-              ? "куда можно прийти"
-              : `${shown.length} на ${when === "today" ? "сегодня" : "завтра"}${loading ? ", ещё собираю" : ""}`}
+              ? CITY.name
+              : `${shown.length} ${PERIODS.find((item) => item.id === when)?.count}${loading ? ", ещё собираю" : ""}`}
           </span>
         </div>
-        <label className="event-city">
-          <span>Город</span>
-          <select
-            aria-label="Город"
-            value={city}
-            onChange={(event) => {
-              setCity(event.target.value);
-              setPicked(null);
-            }}
-          >
-            {EVENT_CITIES.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-              </option>
-            ))}
-          </select>
-        </label>
         <button className="icon-btn topbar-settings" onClick={onSettings} aria-label="Настройки">
           <Settings size={20} />
         </button>
@@ -139,12 +147,11 @@ export function EventsPane({ onSettings }: { onSettings: () => void }) {
           {applied.length ? <span>{applied.length}</span> : null}
         </button>
         <div className="segmented" role="group" aria-label="День">
-          <button aria-pressed={when === "today"} onClick={() => setWhen("today")}>
-            Сегодня
-          </button>
-          <button aria-pressed={when === "tomorrow"} onClick={() => setWhen("tomorrow")}>
-            Завтра
-          </button>
+          {PERIODS.map((item) => (
+            <button key={item.id} aria-pressed={when === item.id} onClick={() => setWhen(item.id)}>
+              {item.label}
+            </button>
+          ))}
         </div>
       </div>
 
@@ -221,6 +228,7 @@ export function EventsPane({ onSettings }: { onSettings: () => void }) {
                 <Switch checked={freeOnly} onCheckedChange={(checked) => setFreeOnly(Boolean(checked))} />
                 Только бесплатные
               </label>
+              <p className="muted">У событий VL.ru цена видна только в открытой карточке, сюда они не попадут.</p>
             </div>
             <div className="filter-actions">
               <Button onClick={() => setFilterOpen(false)}>Показать: {shown.length}</Button>
@@ -229,14 +237,14 @@ export function EventsPane({ onSettings }: { onSettings: () => void }) {
         </div>
       ) : null}
 
-      <div className="events-stage">
-      <EventMap
-        lat={selectedCity.lat}
-        lon={selectedCity.lon}
+      <div className={hasPoints ? "events-stage" : "events-stage no-map"}>
+      {hasPoints ? <EventMap
+        lat={CITY.lat}
+        lon={CITY.lon}
         events={shown}
         onPick={pickEvent}
         selectedId={picked?.id ?? null}
-      />
+      /> : null}
 
       <div className="events-side">
       {picked ? (
@@ -248,11 +256,18 @@ export function EventsPane({ onSettings }: { onSettings: () => void }) {
             </button>
           </div>
           <p>
-            {picked.when} · {picked.venue}
+            <b>{picked.when}</b>, {picked.venue}
+            {picked.address ? `, ${picked.address}` : ""}
           </p>
-          <p>{picked.price}</p>
-          <p>{picked.summary}</p>
-          <p className="muted">{picked.worth}</p>
+          {details?.price || picked.price ? <p>{details?.price || picked.price}</p> : null}
+          {details?.sessions.length ? <p className="muted">{details.sessions.join("; ")}</p> : null}
+          {loadingDetails ? <p className="muted">Загружаю цену и описание…</p> : null}
+          <div className="event-about">
+            {toParagraphs(details?.summary || picked.summary).map((text, index) => (
+              <p key={index}>{text}</p>
+            ))}
+          </div>
+          {picked.worth ? <p className="muted">{picked.worth}</p> : null}
           <a href={picked.url} target="_blank" rel="noreferrer">
             Открыть источник
           </a>
@@ -277,6 +292,7 @@ export function EventsPane({ onSettings }: { onSettings: () => void }) {
         {note ? <p className="muted event-note">{note}</p> : null}
         {shown.slice(0, visible).map((event) => (
           <button key={event.id} className="event-card" onClick={() => pickEvent(event)}>
+            {event.image ? <img src={event.image} alt="" loading="lazy" decoding="async" /> : null}
             <span>
               {event.when}
               <b>{event.price}</b>
@@ -286,7 +302,7 @@ export function EventsPane({ onSettings }: { onSettings: () => void }) {
               {event.venue}
               {event.address ? ` · ${event.address}` : ""}
             </em>
-            <small>{event.worth}</small>
+            {event.summary ? <small>{event.summary}</small> : null}
           </button>
         ))}
         {visible < shown.length ? (
@@ -295,27 +311,19 @@ export function EventsPane({ onSettings }: { onSettings: () => void }) {
           </button>
         ) : null}
         <p className="muted event-note">
-          События:{" "}
+          Источники:{" "}
+          <a href="https://www.vl.ru/afisha/vladivostok" target="_blank" rel="noreferrer">
+            Афиша VL.ru
+          </a>
+          ,{" "}
           <a href="https://spontanno.space" target="_blank" rel="noreferrer">
             СПОНТАННО
           </a>
-          . Собрания:{" "}
-          <a href="https://reachout.kurtrasmussen.com/" target="_blank" rel="noreferrer">
-            Reachout
-          </a>
-          . Площадки: OpenStreetMap. Афиша:{" "}
-          <a href="https://kudago.com" target="_blank" rel="noreferrer">
-            KudaGo
-          </a>
-          . Билеты:{" "}
-          <a href="https://www.kassir.ru/" target="_blank" rel="noreferrer">
+          ,{" "}
+          <a href="https://vl.kassir.ru/" target="_blank" rel="noreferrer">
             Kassir
           </a>
-          . Владивосток:{" "}
-          <a href="https://www.vl.ru/afisha/vladivostok" target="_blank" rel="noreferrer">
-            VL.ru
-          </a>
-          .
+          , собрания Reachout, площадки OpenStreetMap.
         </p>
       </div>
       </div>

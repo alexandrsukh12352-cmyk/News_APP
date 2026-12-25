@@ -277,7 +277,7 @@ function MapPopup({
     <div className={below ? "event-map-popup below" : "event-map-popup"} style={{ left, top: markerTop }}>
       <strong>{event.title}</strong>
       <span>
-        {event.when} · {event.price}
+        {[event.when, event.price].filter(Boolean).join(", ")}
       </span>
       <span>{event.summary.slice(0, 180)}</span>
     </div>

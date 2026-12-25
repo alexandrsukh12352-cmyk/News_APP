@@ -907,7 +907,6 @@ body:has(.desktop-titlebar) nextjs-portal {
 }
 
 .settings-card select,
-.event-city select,
 .chat-options select {
   height: 38px;
   padding: 0 12px;
@@ -931,13 +930,19 @@ body:has(.desktop-titlebar) nextjs-portal {
   display: inline;
 }
 
-.event-city {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-left: auto;
-  color: var(--muted-ink);
-  font-size: 13px;
+.events-topbar {
+  justify-content: space-between;
+}
+
+.event-about {
+  max-height: 30vh;
+  overflow: auto;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.event-about p + p {
+  margin-top: 8px;
 }
 
 .event-bar {
@@ -980,7 +985,7 @@ body:has(.desktop-titlebar) nextjs-portal {
 .segmented {
   display: grid;
   grid-column: 1 / -1;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(4, auto);
   gap: 2px;
   padding: 3px;
   border-radius: 10px;
@@ -989,7 +994,7 @@ body:has(.desktop-titlebar) nextjs-portal {
 
 .segmented button {
   height: 32px;
-  padding: 0 16px;
+  padding: 0 10px;
   border: 0;
   border-radius: 8px;
   background: transparent;
@@ -1011,9 +1016,13 @@ body:has(.desktop-titlebar) nextjs-portal {
   min-height: 0;
 }
 
+.events-stage {
+  padding-top: 10px;
+}
+
 .event-map-wrap {
   position: relative;
-  margin: 10px 14px;
+  margin: 0 14px 10px;
 }
 
 .event-map {
@@ -1176,6 +1185,31 @@ body:has(.desktop-titlebar) nextjs-portal {
   background: var(--panel);
   color: inherit;
   text-align: left;
+}
+
+/* With a picture the card is a row: picture on the left, text on the right. */
+button.event-card:has(> img) {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  grid-template-rows: auto auto auto 1fr;
+  column-gap: 12px;
+  padding: 10px 14px 10px 10px;
+}
+
+.event-card > img {
+  grid-row: 1 / -1;
+  width: 84px;
+  height: 100%;
+  min-height: 92px;
+  border-radius: 8px;
+  object-fit: cover;
+}
+
+.event-card small {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .event-card strong {
@@ -1449,12 +1483,6 @@ body:has(.desktop-titlebar) nextjs-portal {
   display: none;
 }
 
-@media (max-width: 480px) {
-  .event-city span {
-    display: none;
-  }
-}
-
 /* ---------- computer ---------- */
 
 @media (min-width: 900px) {
@@ -1720,6 +1748,10 @@ body:has(.desktop-titlebar) nextjs-portal {
     grid-template-columns: minmax(340px, 52%) minmax(0, 1fr);
     gap: 16px;
     padding: 12px 24px 18px;
+  }
+
+  .events-stage.no-map {
+    grid-template-columns: minmax(0, 940px);
   }
 
   .events-stage .event-map-wrap {

@@ -37,7 +37,8 @@ import {
 import { limitResponse, takeLimit } from "./limit";
 import { assertPublicUrl } from "./net";
 import { buildCards, feedIsStale, refreshFeeds, translatePending } from "./pipeline";
-import { loadEvents } from "./events";
+import { loadEvents, type EventPeriod } from "./events";
+import { loadVlDetails } from "./vl-afisha";
 import { mapConfigResponse, mapTileResponse } from "./map-tiles";
 import { updatesForWatch, watchTokens } from "./saved";
 import { searchNews, searchScience } from "./research";
@@ -65,6 +66,7 @@ export async function handleApi(request: Request): Promise<Response> {
 
   if (path === "/api/feed" && request.method === "GET") return feed(url);
   if (path === "/api/events" && request.method === "GET") return eventsGet(url);
+  if (path === "/api/event-details" && request.method === "GET") return eventDetails(url);
   if (path === "/api/map-config" && request.method === "GET") return mapConfigResponse();
   if (path === "/api/map-tile" && request.method === "GET") return mapTileResponse(url);
   if (path === "/api/refresh" && request.method === "POST") return refresh(url);
@@ -89,10 +91,22 @@ export async function handleApi(request: Request): Promise<Response> {
   return Response.json({ error: "Неизвестный запрос" }, { status: 404 });
 }
 
+async function eventDetails(url: URL) {
+  const id = url.searchParams.get("id") || "";
+  if (!/^\d{1,10}$/.test(id)) return Response.json({ error: "Событие не указано" }, { status: 400 });
+  if (!(await takeLimit("event-details", 40, 60_000))) return limitResponse("Слишком много карточек подряд.");
+  try {
+    return Response.json(await loadVlDetails(id));
+  } catch {
+    return Response.json({ error: "Подробности не загрузились" }, { status: 502 });
+  }
+}
+
+const EVENT_PERIODS: EventPeriod[] = ["today", "tomorrow", "weekend", "week"];
+
 async function eventsGet(url: URL) {
-  const when = url.searchParams.get("when") === "tomorrow" ? "tomorrow" : "today";
+  const when = EVENT_PERIODS.find((item) => item === url.searchParams.get("when")) || "today";
   const query = {
-    city: url.searchParams.get("city") || "moscow",
     when,
     lane: url.searchParams.get("lane") || undefined,
     group: url.searchParams.get("group") || undefined,

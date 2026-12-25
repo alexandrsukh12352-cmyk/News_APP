@@ -443,10 +443,10 @@ export function NewsApp() {
 
   useEffect(() => {
     const day = new Date().toISOString().slice(0, 10);
-    const cacheKey = `svodka-events:moscow:today:${day}`;
+    const cacheKey = `svodka-events:today:${day}`;
     if (sessionStorage.getItem(cacheKey)) return;
     const timer = window.setTimeout(() => {
-      void fetch("/api/events?city=moscow&when=today&stream=1")
+      void fetch("/api/events?when=today&stream=1")
         .then(async (response) => {
           if (!response.ok || !response.body) return;
           const reader = response.body.getReader();

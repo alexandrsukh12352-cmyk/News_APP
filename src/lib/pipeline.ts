@@ -90,7 +90,7 @@ async function runRefresh(scope: RefreshScope): Promise<RefreshResult> {
       if (!entry.items) throw entry.error;
       const items = entry.items;
       let count = 0;
-      for (const item of items.slice(0, 80)) {
+      for (const item of items.slice(0, 150)) {
         if (source.shelf === "platform" && platformJunk(item.title, item.summary)) continue;
         const id = hashId(`${source.id}|${item.url}`);
         const previous = existing.get(id);
