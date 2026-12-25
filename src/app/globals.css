@@ -161,6 +161,39 @@ body:has(.desktop-titlebar) nextjs-portal {
   font-size: 13px;
 }
 
+.app-update {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  padding: calc(10px + env(safe-area-inset-top)) 14px 10px;
+  background: var(--tint);
+  font-size: 13px;
+}
+
+/* The banner already covers the status bar area. */
+.app-update ~ * .topbar,
+.app-update ~ .topbar {
+  padding-top: 10px;
+}
+
+.app-update p {
+  flex: 1;
+}
+
+.app-update strong {
+  display: block;
+  font-size: 15px;
+}
+
+.app-update a {
+  padding: 9px 14px;
+  border-radius: 10px;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-weight: 600;
+}
+
 .news-shell {
   position: relative;
   height: 100dvh;

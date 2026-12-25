@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { apkUpdate } from "../src/lib/app-update";
 import { translationChunks } from "../src/lib/ai";
 import { classify } from "../src/lib/classify";
 import { dedupeEvents, localRange, shareCoordinates, sortEvents, type DayEvent } from "../src/lib/events";
@@ -144,4 +145,15 @@ test("periods follow the local calendar", () => {
   assert.deepEqual(localRange(10, "today", friday), { from: "2026-12-26", to: "2026-12-26" });
   assert.deepEqual(localRange(3, "weekend", friday), { from: "2026-12-26", to: "2026-12-27" });
   assert.deepEqual(localRange(3, "week", friday), { from: "2026-12-25", to: "2026-12-31" });
+});
+
+test("a phone is offered only a newer release that has an APK", () => {
+  const apk = {
+    name: "Svodka.apk",
+    browser_download_url: "https://github.com/alexandrsukh12352-cmyk/News_APP/releases/download/v0.10.0/Svodka.apk",
+  };
+  assert.equal(apkUpdate({ tag_name: "v0.10.0", assets: [apk] }, "0.9.0")?.version, "0.10.0");
+  assert.equal(apkUpdate({ tag_name: "v0.10.0", assets: [apk] }, "0.10.0"), null);
+  assert.equal(apkUpdate({ tag_name: "v0.10.0", assets: [{ name: "Svodka.exe" }] }, "0.9.0"), null);
+  assert.equal(apkUpdate({ tag_name: "v0.10.0", draft: true, assets: [apk] }, "0.9.0"), null);
 });

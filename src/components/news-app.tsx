@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { TAG_FILTER_LABELS, TAG_LABELS } from "@/lib/classify";
 import { INTEREST_LABELS, INTERESTS } from "@/lib/interests";
+import { AndroidUpdate } from "@/components/android-update";
 import { DesktopChrome } from "@/components/desktop-chrome";
 import { EventsPane } from "@/components/events-pane";
 import { safeImageUrl } from "@/lib/image-url";
@@ -763,6 +764,7 @@ export function NewsApp() {
   return (
     <div className="news-shell">
       <DesktopChrome />
+      <AndroidUpdate />
       <aside className="desktop-rail">
         <strong className="rail-brand">Сводка</strong>
         <nav className="rail-nav" aria-label="Разделы">
