@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { X } from "lucide-react";
 import { plural, type TodayItem } from "@/lib/today";
+import { useBack } from "@/lib/use-back";
 
 /** "Read today": a short list that ends, shown as one strip above the news. */
 export function TodayStrip({ version, onOpen }: { version: string; onOpen: (item: TodayItem) => Promise<void> }) {
@@ -22,6 +23,8 @@ export function TodayStrip({ version, onOpen }: { version: string; onOpen: (item
   useEffect(() => {
     void Promise.resolve().then(load);
   }, [load, version]);
+
+  useBack(open, () => setOpen(false));
 
   if (!items.length) return null;
   const read = items.filter((item) => item.card.viewed).length;

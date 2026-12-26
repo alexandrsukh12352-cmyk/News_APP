@@ -40,6 +40,7 @@ import { assertPublicUrl } from "./net";
 import { buildCards, feedIsStale, refreshFeeds, translatePending } from "./pipeline";
 import { loadEvents, type EventPeriod } from "./events";
 import { flush } from "@/lib/sql";
+import { rankCards } from "./rank";
 import { countCategories } from "./taxonomy";
 import { loadVlDetails } from "./vl-afisha";
 import { mapConfigResponse, mapTileResponse } from "./map-tiles";
@@ -114,9 +115,7 @@ async function eventsGet(url: URL) {
   const when = EVENT_PERIODS.find((item) => item === url.searchParams.get("when")) || "today";
   const query = {
     when,
-    lane: url.searchParams.get("lane") || undefined,
-    group: url.searchParams.get("group") || undefined,
-    sub: url.searchParams.get("sub") || undefined,
+    nodes: url.searchParams.get("cats")?.split(",").filter(Boolean),
     freeOnly: url.searchParams.get("free") === "1",
     query: url.searchParams.get("q") || undefined,
   } as const;
@@ -185,11 +184,16 @@ async function feed(url: URL) {
       view,
       savedIds: bookmarks.map((item) => item.cardId),
       query: url.searchParams.get("q") || undefined,
-      sort: url.searchParams.get("sort") === "important" ? "important" : "fresh",
+      sort: (["fresh", "important"] as const).find((item) => item === url.searchParams.get("sort")) || "smart",
     };
     const all = await buildCards(filters);
     const facets = countCategories(all);
-    const matched = filters.cats.length ? all.filter((card) => card.cats.some((id) => filters.cats.includes(id))) : all;
+    const matched = rankCards(
+      filters.cats.length ? all.filter((card) => card.cats.some((id) => filters.cats.includes(id))) : all,
+      filters.cats,
+      filters.sort,
+      Date.now(),
+    );
     const offset = Math.max(0, Number(url.searchParams.get("offset") || "0") || 0);
     const limit = Math.min(40, Math.max(1, Number(url.searchParams.get("limit") || "24") || 24));
     const cards = matched.slice(offset, offset + limit).map((card) => ({

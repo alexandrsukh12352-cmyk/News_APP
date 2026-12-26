@@ -18,7 +18,6 @@ import { safeImageUrl } from "./image-url";
 import { loadFeed } from "./rss";
 import { detectLanguage, hashId } from "./text";
 import { translateToRussian } from "./ai";
-import { importance } from "./importance";
 import { isMetal } from "./metal";
 import { categoriesOf } from "./taxonomy";
 import { isMuted } from "./mute";
@@ -358,6 +357,9 @@ export async function buildCards(filters: FeedFilters): Promise<ClusterCard[]> {
         }),
       ),
     ];
+    const titleCats = [
+      ...new Set(members.flatMap((item) => categoriesOf(shelf, item.titleRu || item.title))),
+    ];
     const aboutMusic =
       cats.includes("i.music") || members.some((item) => sourceMap.get(item.sourceId)?.interests?.includes("music"));
     const words = members.map((item) => `${item.title} ${item.titleRu || ""} ${item.summaryRu || item.summary}`).join(" ");
@@ -371,6 +373,7 @@ export async function buildCards(filters: FeedFilters): Promise<ClusterCard[]> {
     cards.push({
       id,
       cats,
+      titleCats,
       title: lead.titleRu || lead.title,
       titleOriginal: lead.title,
       summary: lead.summaryRu || lead.summary,
@@ -393,15 +396,7 @@ export async function buildCards(filters: FeedFilters): Promise<ClusterCard[]> {
     });
   }
 
-  const newestFirst = (a: ClusterCard, b: ClusterCard) =>
-    new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime();
-  if (filters.sort === "important") {
-    const now = Date.now();
-    const scores = new Map(cards.map((card) => [card.id, importance(card, now)]));
-    cards.sort((a, b) => (scores.get(b.id) || 0) - (scores.get(a.id) || 0) || newestFirst(a, b));
-  } else {
-    cards.sort(newestFirst);
-  }
+  cards.sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime());
 
   return cards;
 }

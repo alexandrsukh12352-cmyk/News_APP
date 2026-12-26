@@ -111,10 +111,3 @@ export const SPONTANNO_SUBS = new Set(
     (id) => !["nightclub", "basketball", "football", "na", "fair", "cityevent"].includes(id),
   ),
 );
-
-export function subsFor(lane?: string | null, group?: string | null): string[] {
-  const lanes = lane ? EVENT_TREE.filter((item) => item.id === lane) : EVENT_TREE;
-  return lanes.flatMap((item) =>
-    item.groups.filter((entry) => !group || entry.id === group).flatMap((entry) => entry.subs.map((sub) => sub.id)),
-  );
-}

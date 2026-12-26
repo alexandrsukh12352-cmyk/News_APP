@@ -10,6 +10,9 @@ import {
   EyeOff,
   Flame,
   MessageSquare,
+  MessagesSquare,
+  Plus,
+  Trash2,
   Newspaper,
   RefreshCw,
   Settings,
@@ -24,6 +27,7 @@ import { cardLabels } from "@/lib/taxonomy";
 import { HideSheet } from "@/components/hide-sheet";
 import { TodayStrip } from "@/components/today-strip";
 import type { HideIdea, HideMode } from "@/lib/mute";
+import { useBack, useBackGesture } from "@/lib/use-back";
 import { AndroidUpdate } from "@/components/android-update";
 import { DesktopChrome } from "@/components/desktop-chrome";
 import { EventsPane } from "@/components/events-pane";
@@ -672,6 +676,19 @@ export function NewsApp() {
   }
 
   const view = filters.view || "feed";
+  useBackGesture();
+  // Order matters: what is registered later closes first.
+  useBack(tab !== "feed", () => setTab("feed"));
+  useBack(tab === "feed" && view !== "feed", () => setFilters((current) => ({ ...current, view: "feed" })));
+  useBack(storyLoading || Boolean(story), () => {
+    setStory(null);
+    setStoryLoading(false);
+  });
+  useBack(Boolean(preview), () => setPreview(null));
+  useBack(Boolean(watchCard), () => setWatchCard(null));
+  useBack(Boolean(hideTarget), () => setHideTarget(null));
+  useBack(filterOpen, () => setFilterOpen(false));
+  useBack(settingsOpen, () => setSettingsOpen(false));
   const viewTitle = VIEWS.find((item) => item.id === view)?.label || "Лента";
 
   function openShelf(id: FeedView) {
@@ -1592,8 +1609,10 @@ function ChatDock({
   const [complexity, setComplexity] = useState<Complexity>("normal");
   const [busy, setBusy] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [deleting, setDeleting] = useState("");
   const logRef = useRef<HTMLDivElement>(null);
   const current = threads.find((thread) => thread.id === threadId);
+  useBack(historyOpen, () => setHistoryOpen(false));
 
   function applyChat(data: {
     threads?: ChatThread[];
@@ -1695,41 +1714,70 @@ function ChatDock({
       usage?: ChatUsageView;
     }>(response);
     applyChat(data);
+    setDeleting("");
     if (data.threads?.[0]) setThreadId(data.threads[0].id);
   }
 
   return (
     <section className="chat-shell">
-      <aside className={historyOpen ? "chat-history open" : "chat-history"}>
-        <div className="chat-history-head">
-          <strong>Чаты</strong>
-          <button className="text-btn" onClick={() => void createChat()}>
-            Новый
-          </button>
-        </div>
-        <div className="chat-history-list">
-          {threads.map((thread) => (
-            <div key={thread.id} className={thread.id === threadId ? "chat-history-item active" : "chat-history-item"}>
-              <button
-                className="chat-history-open"
-                onClick={() => {
-                  setThreadId(thread.id);
-                  setHistoryOpen(false);
-                }}
-              >
-                {thread.parentId ? `Подчат: ${thread.title}` : thread.title}
-              </button>
-              <button className="chat-history-delete" onClick={() => void removeChat(thread.id)} aria-label="Удалить чат">
-                Удалить
+      {historyOpen ? (
+        <div className="chat-drawer">
+          <button className="overlay-dim" aria-label="Закрыть список чатов" onClick={() => setHistoryOpen(false)} />
+          <aside className="chat-history">
+            <div className="chat-history-head">
+              <strong>Чаты</strong>
+              <button className="icon-btn" aria-label="Закрыть" onClick={() => setHistoryOpen(false)}>
+                <X size={20} />
               </button>
             </div>
-          ))}
+            <Button onClick={() => void createChat()}>
+              <Plus size={16} /> Новый чат
+            </Button>
+            <div className="chat-history-list">
+              {threads.map((thread) => (
+                <div
+                  key={thread.id}
+                  className={thread.id === threadId ? "chat-history-item active" : "chat-history-item"}
+                >
+                  <button
+                    className="chat-history-open"
+                    onClick={() => {
+                      setThreadId(thread.id);
+                      setHistoryOpen(false);
+                    }}
+                  >
+                    {thread.parentId ? `Подчат: ${thread.title}` : thread.title}
+                    <small>{formatTime(thread.updatedAt || thread.createdAt)}</small>
+                  </button>
+                  {deleting === thread.id ? (
+                    <button className="chat-history-delete sure" onClick={() => void removeChat(thread.id)}>
+                      Точно удалить
+                    </button>
+                  ) : (
+                    <button
+                      className="chat-history-delete"
+                      aria-label={`Удалить чат ${thread.title}`}
+                      onClick={() => setDeleting(thread.id)}
+                    >
+                      <Trash2 size={16} />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </aside>
         </div>
-      </aside>
+      ) : null}
       <div className="chat-main">
         <div className="chat-toolbar">
-          <button className="text-btn chat-history-toggle" onClick={() => setHistoryOpen((open) => !open)}>
-            Чаты
+          <button
+            className="filter-btn chat-history-toggle"
+            onClick={() => {
+              setDeleting("");
+              setHistoryOpen(true);
+            }}
+          >
+            <MessagesSquare size={16} /> Чаты
           </button>
           <div>
             <strong>{current?.title || "Новый чат"}</strong>
@@ -1741,6 +1789,9 @@ function ChatDock({
               {usage?.balance ? ` · на счёте ${usage.balance}` : ""}
             </p>
           </div>
+          <button className="icon-btn" onClick={() => void createChat()} aria-label="Новый чат" title="Новый чат">
+            <Plus size={20} />
+          </button>
           <button className="icon-btn" onClick={onSettings} aria-label="Настройки">
             <Settings size={18} />
           </button>

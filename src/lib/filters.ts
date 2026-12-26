@@ -118,7 +118,9 @@ export function activeFilters(filters: FeedFilters, sources: SourceDef[]): { lab
   if (profile.attention && filters.attentionOnly) {
     found.push({ label: "Обратите внимание", clear: { attentionOnly: false } });
   }
-  if (profile.feed && filters.sort === "important") found.push({ label: "Сначала важное", clear: { sort: "fresh" } });
+  if (profile.feed && filters.sort && filters.sort !== "smart") {
+    found.push({ label: filters.sort === "important" ? "Сначала важное" : "Сначала новое", clear: { sort: "smart" } });
+  }
   if (profile.watchKind && filters.watchKind) {
     found.push({ label: filters.watchKind === "story" ? "Сюжеты" : "Темы", clear: { watchKind: null } });
   }

@@ -1,17 +1,37 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Search, Settings, SlidersHorizontal, X } from "lucide-react";
+import { EyeOff, Map as MapIcon, Maximize2, Minimize2, Search, Settings, SlidersHorizontal, X } from "lucide-react";
+import { CategoryTree } from "@/components/category-tree";
+import { EVENT_CATEGORIES, eventNodes } from "@/lib/event-categories";
+import { toggleCategory } from "@/lib/filters";
+import { countCategories, type Category } from "@/lib/taxonomy";
+import { useBack } from "@/lib/use-back";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { EventMap } from "@/components/event-map";
-import { CITY, EVENT_TREE } from "@/lib/event-tree";
+import { CITY } from "@/lib/event-tree";
 import { applyEventFilters } from "@/lib/event-filter";
 import type { DayEvent, EventPeriod } from "@/lib/events";
 import { toParagraphs } from "@/lib/text";
 import type { VlDetails } from "@/lib/vl-afisha";
 
 const PAGE = 24;
+
+type MapView = "normal" | "full" | "hidden";
+const MAP_KEY = "svodka-map";
+
+function readMapView(): MapView {
+  return typeof window !== "undefined" && localStorage.getItem(MAP_KEY) === "hidden" ? "hidden" : "normal";
+}
+
+const LABELS = new Map<string, string>();
+(function collect(list: Category[]) {
+  for (const item of list) {
+    LABELS.set(item.id, item.label);
+    collect(item.children || []);
+  }
+})(EVENT_CATEGORIES);
 
 const PERIODS: { id: EventPeriod; label: string; count: string }[] = [
   { id: "today", label: "Сегодня", count: "на сегодня" },
@@ -22,8 +42,8 @@ const PERIODS: { id: EventPeriod; label: string; count: string }[] = [
 
 export function EventsPane({ onSettings }: { onSettings: () => void }) {
   const [when, setWhen] = useState<EventPeriod>("today");
-  const [lane, setLane] = useState<string | null>(null);
-  const [sub, setSub] = useState<string | null>(null);
+  const [nodes, setNodes] = useState<string[]>([]);
+  const [mapView, setMapView] = useState<MapView>(readMapView);
   const [freeOnly, setFreeOnly] = useState(false);
   const [detailsById, setDetailsById] = useState<Record<string, VlDetails | null>>({});
   const [filterOpen, setFilterOpen] = useState(false);
@@ -33,34 +53,37 @@ export function EventsPane({ onSettings }: { onSettings: () => void }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [picked, setPicked] = useState<DayEvent | null>(null);
-  const [pageState, setPageState] = useState({ key: "today|||false|", visible: PAGE });
+  const [pageState, setPageState] = useState({ key: "today||false|", visible: PAGE });
   const listRef = useRef<HTMLDivElement>(null);
 
-  const laneDef = EVENT_TREE.find((item) => item.id === lane) || null;
-  const subDef = laneDef?.groups.flatMap((item) => item.subs).find((item) => item.id === sub) || null;
-  const chooseLane = (id: string | null) => {
-    setLane(id);
-    setSub(null);
+  const chooseNode = (id: string) => setNodes((current) => toggleCategory(current, id));
+  const showMap = (next: MapView) => {
+    setMapView(next);
+    localStorage.setItem(MAP_KEY, next === "hidden" ? "hidden" : "normal");
   };
   const applied = [
-    laneDef ? { label: laneDef.label, clear: () => chooseLane(null) } : null,
-    subDef ? { label: subDef.label, clear: () => setSub(null) } : null,
-    freeOnly ? { label: "Бесплатно", clear: () => setFreeOnly(false) } : null,
-  ].filter((item) => item !== null);
-  const shown = useMemo(
-    () =>
-      applyEventFilters(events, {
-        when,
-        lane: lane || undefined,
-        sub: sub || undefined,
-        freeOnly,
-        query: query.trim() || undefined,
-      }),
-    [events, when, lane, sub, freeOnly, query],
+    ...nodes.map((id) => ({
+      label: LABELS.get(id) || id,
+      clear: () => setNodes((current) => current.filter((item) => item !== id)),
+    })),
+    ...(freeOnly ? [{ label: "Бесплатно", clear: () => setFreeOnly(false) }] : []),
+  ];
+  // Counts follow the search and "free", but not the choice itself, so other branches stay visible.
+  const pool = useMemo(
+    () => applyEventFilters(events, { when, freeOnly, query: query.trim() || undefined }),
+    [events, when, freeOnly, query],
   );
+  const counts = useMemo(() => countCategories(pool.map((event) => ({ cats: eventNodes(event) }))), [pool]);
+  const shown = useMemo(
+    () => applyEventFilters(events, { when, nodes, freeOnly, query: query.trim() || undefined }),
+    [events, when, nodes, freeOnly, query],
+  );
+  useBack(filterOpen, () => setFilterOpen(false));
+  useBack(Boolean(picked), () => setPicked(null));
+  useBack(mapView === "full", () => setMapView("normal"));
   // Many venues come without coordinates, and an empty map only takes space.
   const hasPoints = shown.some((event) => event.lat != null);
-  const filterKey = `${when}|${lane || ""}|${sub || ""}|${freeOnly}|${query}`;
+  const filterKey = `${when}|${nodes.join()}|${freeOnly}|${query}`;
   const visible = pageState.key === filterKey ? pageState.visible : PAGE;
   const vlId = picked?.id.match(/^vl-(\d+)$/)?.[1] || "";
   const details = vlId ? detailsById[vlId] || null : null;
@@ -155,6 +178,26 @@ export function EventsPane({ onSettings }: { onSettings: () => void }) {
         </div>
       </div>
 
+      <div className="quick-row" aria-label="Категории">
+        <button className={nodes.length ? "chip" : "chip active"} onClick={() => setNodes([])}>
+          Всё
+        </button>
+        {EVENT_CATEGORIES.map((item) => {
+          const on = nodes.includes(item.id);
+          const inside = !on && nodes.some((id) => id.startsWith(`${item.id}.`));
+          return (
+            <button
+              key={item.id}
+              className={on ? "chip active" : inside ? "chip partly" : "chip"}
+              aria-pressed={on}
+              onClick={() => chooseNode(item.id)}
+            >
+              {item.label}
+            </button>
+          );
+        })}
+      </div>
+
       {applied.length ? (
         <div className="quick-row" aria-label="Включённые фильтры">
           {applied.map((item) => (
@@ -173,57 +216,27 @@ export function EventsPane({ onSettings }: { onSettings: () => void }) {
       {filterOpen ? (
         <div className="overlay">
           <button className="overlay-dim" aria-label="Закрыть фильтр" onClick={() => setFilterOpen(false)} />
-          <aside className="filter-panel">
+          <aside className="filter-panel sheet-panel">
+            <div className="filter-head">
+              <h2>Фильтр</h2>
+              {applied.length ? (
+                <button
+                  className="text-btn"
+                  onClick={() => {
+                    setNodes([]);
+                    setFreeOnly(false);
+                  }}
+                >
+                  Сбросить
+                </button>
+              ) : null}
+            </div>
             <div className="filter-scroll">
-              <div className="filter-head">
-                <h2>Фильтр</h2>
-                {applied.length ? (
-                  <button
-                    className="text-btn"
-                    onClick={() => {
-                      chooseLane(null);
-                      setFreeOnly(false);
-                    }}
-                  >
-                    Сбросить
-                  </button>
-                ) : null}
-              </div>
               <section>
                 <h3>Что ищете</h3>
-                <div className="chip-row">
-                  <button className={!lane ? "chip active" : "chip"} onClick={() => chooseLane(null)}>
-                    Всё
-                  </button>
-                  {EVENT_TREE.map((item) => (
-                    <button
-                      key={item.id}
-                      className={lane === item.id ? "chip active" : "chip"}
-                      onClick={() => chooseLane(item.id)}
-                    >
-                      {item.label}
-                    </button>
-                  ))}
-                </div>
+                <p className="muted">Можно выбрать несколько.</p>
+                <CategoryTree categories={EVENT_CATEGORIES} counts={counts} selected={nodes} onToggle={chooseNode} hideEmpty />
               </section>
-              {laneDef ? (
-                <section>
-                  <h3>{laneDef.label}</h3>
-                  <div className="chip-row">
-                    {laneDef.groups.flatMap((entry) =>
-                      entry.subs.map((item) => (
-                        <button
-                          key={item.id}
-                          className={sub === item.id ? "chip active" : "chip"}
-                          onClick={() => setSub(sub === item.id ? null : item.id)}
-                        >
-                          {item.label}
-                        </button>
-                      )),
-                    )}
-                  </div>
-                </section>
-              ) : null}
               <label className="check-row">
                 <Switch checked={freeOnly} onCheckedChange={(checked) => setFreeOnly(Boolean(checked))} />
                 Только бесплатные
@@ -237,14 +250,34 @@ export function EventsPane({ onSettings }: { onSettings: () => void }) {
         </div>
       ) : null}
 
-      <div className={hasPoints ? "events-stage" : "events-stage no-map"}>
-      {hasPoints ? <EventMap
-        lat={CITY.lat}
-        lon={CITY.lon}
-        events={shown}
-        onPick={pickEvent}
-        selectedId={picked?.id ?? null}
-      /> : null}
+      <div className={hasPoints && mapView !== "hidden" ? "events-stage" : "events-stage no-map"}>
+      {hasPoints && mapView !== "hidden" ? (
+        <div className={mapView === "full" ? "map-box full" : "map-box"}>
+          <EventMap
+            lat={CITY.lat}
+            lon={CITY.lon}
+            events={shown}
+            onPick={pickEvent}
+            selectedId={picked?.id ?? null}
+          />
+          <div className="map-actions">
+            {mapView === "full" ? (
+              <button onClick={() => showMap("normal")}>
+                <Minimize2 size={16} /> Свернуть
+              </button>
+            ) : (
+              <>
+                <button onClick={() => setMapView("full")}>
+                  <Maximize2 size={16} /> На весь экран
+                </button>
+                <button onClick={() => showMap("hidden")}>
+                  <EyeOff size={16} /> Скрыть карту
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      ) : null}
 
       <div className="events-side">
       {picked ? (
@@ -272,6 +305,12 @@ export function EventsPane({ onSettings }: { onSettings: () => void }) {
             Открыть источник
           </a>
         </article>
+      ) : null}
+
+      {hasPoints && mapView === "hidden" ? (
+        <button className="map-show" onClick={() => showMap("normal")}>
+          <MapIcon size={16} /> Показать карту
+        </button>
       ) : null}
 
       <div

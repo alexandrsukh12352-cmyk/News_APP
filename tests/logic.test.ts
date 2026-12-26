@@ -10,6 +10,8 @@ import { parseFeed } from "../src/lib/rss";
 import { classifyInterests } from "../src/lib/interests";
 import { categoriesOf, cardLabels, countCategories } from "../src/lib/taxonomy";
 import { activeFilters, EMPTY_FILTERS, feedParams, toggleCategory } from "../src/lib/filters";
+import { eventNodes } from "../src/lib/event-categories";
+import { rankCards } from "../src/lib/rank";
 import { isMetal } from "../src/lib/metal";
 import { buildStory, isMuted } from "../src/lib/mute";
 import { pickToday } from "../src/lib/today";
@@ -253,4 +255,20 @@ test("metal music is dropped, metal as a material is not", () => {
   assert.equal(isMetal("Цены на металл выросли на бирже", false), false);
   assert.equal(isMetal("День металлурга отметили концертом", true), false);
   assert.equal(isMetal("Панк-группа выпустила альбом", true), false);
+});
+
+test("an event has category, group and subgroup", () => {
+  assert.deepEqual(eventNodes({ lane: "stage", sub: "music", title: "Вечер джаза" }), ["stage", "stage.music", "stage.music.jazz"]);
+  assert.deepEqual(eventNodes({ lane: "sport", sub: "sport", title: "Йога в парке" }), ["sport", "sport.sport", "sport.sport.yoga"]);
+});
+
+test("with a category chosen, stories about it in the headline go first", () => {
+  const now = 1e12;
+  const card = (id: string, hours: number, titleCats: string[], source = id) =>
+    ({ id, cats: ["n.war"], titleCats, sources: [{ id: source, name: source }], publishedAt: new Date(now - hours * 3_600_000).toISOString() }) as ClusterCard;
+  const cards = [card("mention", 1, []), card("headline", 6, ["n.war"])];
+  assert.deepEqual(rankCards(cards, ["n.war"], "smart", now).map((item) => item.id), ["headline", "mention"]);
+  assert.deepEqual(rankCards(cards, [], "smart", now).map((item) => item.id), ["mention", "headline"]);
+  const many = [card("a", 1, [], "tass"), card("b", 2, [], "tass"), card("c", 3, [], "tass"), card("d", 9, [], "rbc")];
+  assert.deepEqual(rankCards(many, ["n.sport"], "smart", now).map((item) => item.id), ["a", "b", "d", "c"]);
 });

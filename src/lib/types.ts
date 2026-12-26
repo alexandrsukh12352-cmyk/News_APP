@@ -133,6 +133,8 @@ export interface ArticleRecord {
 export interface ClusterCard {
   /** Taxonomy ids, parents included. */
   cats: string[];
+  /** The same, found in the headline alone. */
+  titleCats?: string[];
   id: string;
   title: string;
   titleOriginal: string;
@@ -200,7 +202,7 @@ export interface FeedFilters {
   savedIds?: string[];
   watchKind?: WatchKind | null;
   query?: string;
-  sort?: "fresh" | "important";
+  sort?: "smart" | "fresh" | "important";
   /** Category ids from the taxonomy; a story passes if it is in any of them. */
   cats: string[];
 }

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { ChevronDown, ChevronRight, X } from "lucide-react";
+import { CategoryTree } from "@/components/category-tree";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -16,7 +17,7 @@ import {
   sourcesForFilter,
   toggleCategory,
 } from "@/lib/filters";
-import { CATEGORIES, type Category } from "@/lib/taxonomy";
+import { CATEGORIES } from "@/lib/taxonomy";
 import type { FeedFilters, FilterSet, SourceDef } from "@/lib/types";
 
 function toggle<T>(list: T[], value: T): T[] {
@@ -42,12 +43,6 @@ export function FilterSheet({
   const [draft, setDraft] = useState(initial);
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [total, setTotal] = useState<number | null>(null);
-  const [open, setOpen] = useState<string[]>(() =>
-    initial.cats.flatMap((id) => {
-      const parts = id.split(".");
-      return parts.slice(1, -1).map((_, index) => parts.slice(0, index + 2).join("."));
-    }),
-  );
   const [name, setName] = useState("");
   const [showSources, setShowSources] = useState(false);
   const [error, setError] = useState("");
@@ -86,37 +81,6 @@ export function FilterSheet({
       return false;
     }
   }
-
-  const branch = (category: Category) => {
-    const count = counts[category.id] || 0;
-    const on = draft.cats.includes(category.id);
-    const expanded = open.includes(category.id);
-    return (
-      <li key={category.id}>
-        <div className={on ? "branch on" : "branch"}>
-          <button
-            className="branch-pick"
-            aria-pressed={on}
-            onClick={() => setDraft((current) => ({ ...current, cats: toggleCategory(current.cats, category.id) }))}
-          >
-            <span>{category.label}</span>
-            <i>{count}</i>
-          </button>
-          {category.children ? (
-            <button
-              className="branch-open"
-              aria-expanded={expanded}
-              aria-label={`Подкатегории: ${category.label}`}
-              onClick={() => setOpen((current) => toggle(current, category.id))}
-            >
-              {expanded ? <ChevronDown size={18} /> : <ChevronRight size={18} />}
-            </button>
-          ) : null}
-        </div>
-        {category.children && expanded ? <ul>{category.children.map(branch)}</ul> : null}
-      </li>
-    );
-  };
 
   const shelfSources = sourcesForFilter(sources, draft);
   const switches = [
@@ -172,6 +136,28 @@ export function FilterSheet({
               {error ? <p className="error">{error}</p> : null}
             </section>
           ) : null}
+          {profile.feed ? (
+            <section>
+              <h3>Порядок</h3>
+              <div className="chip-row">
+                {(
+                  [
+                    ["smart", draft.cats.length ? "Сначала по теме" : "Умный"],
+                    ["fresh", "Сначала новое"],
+                    ["important", "Сначала важное"],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    className={(draft.sort || "smart") === id ? "chip active" : "chip"}
+                    onClick={() => setDraft((current) => ({ ...current, sort: id }))}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </section>
+          ) : null}
           {profile.recency ? (
             <section>
               <h3>Когда</h3>
@@ -205,7 +191,12 @@ export function FilterSheet({
           {profile.feed ? (
             <section>
               <h3>О чём</h3>
-              <ul className="tree">{CATEGORIES[draft.shelf === "interests" ? "interests" : "news"].map(branch)}</ul>
+              <CategoryTree
+                categories={CATEGORIES[draft.shelf === "interests" ? "interests" : "news"]}
+                counts={counts}
+                selected={draft.cats}
+                onToggle={(id) => setDraft((current) => ({ ...current, cats: toggleCategory(current.cats, id) }))}
+              />
               <label className="check-row">
                 <Switch
                   checked={draft.lane === "platforms"}

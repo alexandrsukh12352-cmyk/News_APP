@@ -33,9 +33,7 @@ export type EventPeriod = "today" | "tomorrow" | "weekend" | "week";
 
 export type EventQuery = {
   when: EventPeriod;
-  lane?: string;
-  group?: string;
-  sub?: string;
+  nodes?: string[];
   freeOnly?: boolean;
   query?: string;
 };

@@ -1,7 +1,7 @@
 "use client";
 
 import { Star } from "lucide-react";
-import { sameFilters } from "@/lib/filters";
+import { sameFilters, toggleCategory } from "@/lib/filters";
 import { CATEGORIES, CATEGORY_BY_ID, type Category } from "@/lib/taxonomy";
 import type { FeedFilters, FilterSet } from "@/lib/types";
 
@@ -17,23 +17,24 @@ export function TopicBar({
 }) {
   const shelf = filters.shelf === "interests" ? "interests" : "news";
   const active = sets.find((set) => sameFilters(set.filters, filters));
-  const selected = !active && filters.cats.length === 1 ? filters.cats[0] : "";
-  const parts = selected.split(".");
+  const cats = active ? [] : filters.cats;
+  // Subcategory rows follow the latest choice; earlier ones stay chosen.
+  const parts = cats.at(-1)?.split(".") || [];
   // "n.war.ukraine" -> ["n.war", "n.war.ukraine"]
-  const path = selected ? parts.slice(1).map((_, index) => parts.slice(0, index + 2).join(".")) : [];
+  const path = parts.slice(1).map((_, index) => parts.slice(0, index + 2).join("."));
   const rows = path.flatMap((id) => {
     const category = CATEGORY_BY_ID.get(id);
     return category?.children?.length ? [category] : [];
   });
-  const pick = (id: string) => onChange({ ...filters, cats: id ? [id] : [] });
-  const chip = (category: Category, parent: string) => {
-    const on = path.includes(category.id);
+  const chip = (category: Category) => {
+    const on = cats.includes(category.id);
+    const inside = !on && cats.some((id) => id.startsWith(`${category.id}.`));
     return (
       <button
         key={category.id}
-        className={on ? "chip active" : "chip"}
+        className={on ? "chip active" : inside ? "chip partly" : "chip"}
         aria-pressed={on}
-        onClick={() => pick(filters.cats[0] === category.id ? parent : category.id)}
+        onClick={() => onChange({ ...filters, cats: toggleCategory(cats, category.id) })}
       >
         {category.label}
       </button>
@@ -43,7 +44,7 @@ export function TopicBar({
   return (
     <>
       <div className="quick-row" aria-label="Темы и наборы">
-        <button className={!filters.cats.length && !active ? "chip active" : "chip"} onClick={() => pick("")}>
+        <button className={!filters.cats.length && !active ? "chip active" : "chip"} onClick={() => onChange({ ...filters, cats: [] })}>
           Всё
         </button>
         {sets
@@ -57,11 +58,11 @@ export function TopicBar({
               <Star size={13} /> {set.name}
             </button>
           ))}
-        {CATEGORIES[shelf].map((category) => chip(category, ""))}
+        {CATEGORIES[shelf].map(chip)}
       </div>
       {rows.map((category) => (
         <div key={category.id} className="quick-row sub-row" aria-label={category.label}>
-          {category.children?.map((child) => chip(child, category.id))}
+          {category.children?.map(chip)}
         </div>
       ))}
     </>
