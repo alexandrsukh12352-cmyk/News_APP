@@ -120,6 +120,8 @@ export async function loadFeed(url: string, timeoutMs = 6000): Promise<FeedItem[
   const result = await fetchText(url, {
     timeoutMs,
     accept: "application/rss+xml, application/atom+xml, application/xml, text/xml, */*",
+    // Some feeds carry whole articles; a cut-off file cannot be read at all.
+    maxBytes: 3_000_000,
   });
   if (result.status >= 400) {
     throw new Error(`Лента ответила ${result.status}`);
