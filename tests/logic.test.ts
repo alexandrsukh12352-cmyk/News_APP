@@ -60,18 +60,22 @@ test("panorama.pub front page gives titles with pictures", () => {
   assert.equal(parsePanorama(html + html).length, 1);
 });
 
-test("2ch threads with swearing, stale or pinned are dropped", () => {
+test("2ch threads keep their words and picture; stale and pinned are dropped", () => {
   const now = 1_800_000_000_000;
   const thread = (num: number, subject: string, extra = {}) => ({ num, subject, posts_count: 50, timestamp: now / 1000 - 3600, sticky: "0", ...extra });
+  const file = { path: "/mu/src/1/a.jpg", thumbnail: "/mu/thumb/1/as.jpg", size: 100 };
   const json = JSON.stringify({
     threads: [
-      thread(1, "Тред про постпанк"),
-      thread(2, "Какая же это хуйня"),
+      thread(1, "Тред про постпанк", { files: [file] }),
+      thread(2, "Какая же это хуйня", { files: [{ ...file, size: 5000 }] }),
       thread(3, "Закреплённый тред", { sticky: "5" }),
       thread(4, "Старый тред про панк", { timestamp: 1 }),
     ],
   });
-  assert.deepEqual(parseDvach(json, now).map((item) => item.url), ["https://2ch.hk/mu/res/1.html"]);
+  assert.deepEqual(
+    parseDvach(json, now).map((item) => item.imageUrl),
+    ["https://2ch.hk/mu/src/1/a.jpg", "https://2ch.hk/mu/thumb/1/as.jpg"],
+  );
 });
 
 test("the daily list is short and keeps places for own interests", () => {

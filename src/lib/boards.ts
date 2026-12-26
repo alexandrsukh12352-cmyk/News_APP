@@ -22,10 +22,6 @@ export function parsePanorama(html: string): FeedItem[] {
   return found.slice(0, 15);
 }
 
-/** Anonymous board: thread titles with swearing, slurs or adult words are dropped. */
-const DIRTY =
-  /ху[йяеё]|пизд|\bеб|[^а-яё]еб[аеоулн]|заеб|уеб|наеб|бля|сука|суки|мудак|пидор|пидар|гандон|долбо|шлюх|порн|хентай|сиськ|член[^а-я]|жоп|дроч|нигг|ниггер|fuck|shit|cock|dick|porn|hentai|nigg|fag|18\+/i;
-
 const MAX_AGE_DAYS = 14;
 
 type Thread = {
@@ -35,7 +31,17 @@ type Thread = {
   posts_count?: number;
   timestamp?: number;
   sticky?: number | string;
+  files?: { path?: string; thumbnail?: string; size?: number }[];
 };
+
+/** The full picture when it is a light photo, otherwise the preview (videos have only that). */
+function picture(thread: Thread): string | null {
+  const file = thread.files?.[0];
+  if (!file) return null;
+  const light = /\.(jpe?g|png)$/i.test(file.path || "") && (file.size || 0) <= 600;
+  const path = light ? file.path : file.thumbnail;
+  return path ? safeImageUrl(`https://2ch.hk${path}`) : null;
+}
 
 export function parseDvach(json: string, now = Date.now()): FeedItem[] {
   const threads = (JSON.parse(json) as { threads?: Thread[] }).threads || [];
@@ -45,14 +51,13 @@ export function parseDvach(json: string, now = Date.now()): FeedItem[] {
     .flatMap((thread) => {
       const title = stripHtml(thread.subject || "");
       const summary = clip(stripHtml(thread.comment || ""), 300);
-      if (title.length < 6 || DIRTY.test(` ${title} `) || DIRTY.test(` ${summary} `)) return [];
+      if (title.length < 6) return [];
       return [
         {
           title,
           url: `https://2ch.hk/mu/res/${thread.num}.html`,
           summary,
-          // Board pictures are unmoderated, so none are shown.
-          imageUrl: null,
+          imageUrl: picture(thread),
           publishedAt: new Date((thread.timestamp || 0) * 1000).toISOString(),
         },
       ];

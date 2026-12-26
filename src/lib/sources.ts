@@ -565,7 +565,7 @@ export const DEFAULT_SOURCES: SourceDef[] = [
     kind: "news",
     shelf: "interest",
     interests: ["music"],
-    note: "Свежие треды музыкального раздела. Заголовки с бранью отсеиваются, картинки не показываются.",
+    note: "Свежие треды музыкального раздела, как есть: с картинками и без отсева брани.",
     enabled: true,
     builtin: true,
   },
