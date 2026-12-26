@@ -90,7 +90,10 @@ export function parseFeed(xml: string, feedUrl = ""): FeedItem[] {
       if (!url) url = textOf(item.guid) || textOf(item.id);
       // A link without the site name belongs to the site of the feed.
       if (url.startsWith("/") && feedUrl) url = new URL(url, feedUrl).toString();
-      const title = stripHtml(textOf(item.title));
+      // Google News appends the site name to every headline and repeats it in <source>.
+      const site = stripHtml(textOf(item.source));
+      const raw = stripHtml(textOf(item.title));
+      const title = site && raw.endsWith(` - ${site}`) ? raw.slice(0, -site.length - 3) : raw;
       const summary = stripHtml(
         textOf(item.description) ||
           textOf(item.summary) ||

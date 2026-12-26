@@ -71,6 +71,7 @@ export type InterestSub =
   | "brain"
   | "personality"
   | "society"
+  | "local"
   | "ai"
   | "sql"
   | "stats"

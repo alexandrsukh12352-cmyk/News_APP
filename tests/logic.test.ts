@@ -238,3 +238,9 @@ test("a feed with blank lines before the declaration is still read", () => {
   const xml = `\n\n<?xml version="1.0"?><rss><channel><item><title>Новость</title><link>/a</link></item></channel></rss>`;
   assert.equal(parseFeed(xml, "https://example.com/feed/")[0].url, "https://example.com/a");
 });
+
+test("Google News headlines lose the site name, Russian scene gets its own place", () => {
+  const xml = `<rss><channel><item><title>Новый альбом - Горький Медиа</title><link>https://example.com/a</link><source url="https://gorky.media">Горький Медиа</source></item></channel></rss>`;
+  assert.equal(parseFeed(xml)[0].title, "Новый альбом");
+  assert.ok(categoriesOf("interests", "Концерт в Чите", ["music"], ["local"]).includes("i.music.local"));
+});
