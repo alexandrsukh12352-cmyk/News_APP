@@ -1,4 +1,5 @@
 import { XMLParser } from "fast-xml-parser";
+import { parseDvach, parsePanorama } from "./boards";
 import { safeImageUrl } from "./image-url";
 import { fetchText } from "./net";
 import { stripHtml } from "./text";
@@ -117,7 +118,11 @@ export async function loadFeed(url: string, timeoutMs = 6000): Promise<FeedItem[
   if (result.status >= 400) {
     throw new Error(`Лента ответила ${result.status}`);
   }
-  const items = parseFeed(result.text);
+  const items = /\/\/panorama\.pub\/?$/.test(url)
+    ? parsePanorama(result.text)
+    : /2ch\.[a-z]+\/\w+\/catalog\.json$/.test(url)
+      ? parseDvach(result.text)
+      : parseFeed(result.text);
   if (!items.length) throw new Error("В ленте нет материалов");
   return items;
 }

@@ -30,8 +30,13 @@ const TAG_RULES: {
 }[] = [
   {
     tag: "ai",
-    strong: ["искусственн", "нейросет", "машинн обучен", "chatgpt", "openai", "artificial intelligence", "machine learning"],
-    exact: ["neural"],
+    strong: [
+      "искусственный интеллект", "искусственного интеллекта", "искусственному интеллекту", "искусственным интеллектом",
+      "искусственном интеллекте", "нейросет", "машинное обучение", "машинного обучения", "языковая модель",
+      "языковой модели", "языковых моделей", "chatgpt", "openai", "anthropic", "deepseek", "artificial intelligence",
+      "machine learning",
+    ],
+    exact: ["ии", "llm", "gpt", "neural"],
   },
   {
     tag: "space",
@@ -341,6 +346,8 @@ export function classify(text: string): {
     if (!rule) return false;
     if (tag === "space") return spaceHit;
     if (tag === "theory" || tag === "engineering") return (scienceTalk || spaceHit) && ruleHits(hay, rule, true);
+    // AI news is recognisable by itself; the other tags need a science context.
+    if (tag === "ai") return ruleHits(hay, rule, true);
     return scienceTalk && ruleHits(hay, rule, true);
   });
   const science = scienceTalk || tags.length > 0;

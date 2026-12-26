@@ -1,4 +1,3 @@
-import { buildMuteModel, tiredWords } from "./mute";
 import { DEFAULT_SOURCES } from "./sources";
 import { hiddenStories } from "./taste";
 import { isSealed, openSecret, sealSecret } from "./secret";
@@ -56,9 +55,9 @@ async function seed() {
     }
   }
   const defaults: Record<string, string> = {
-    provider: "openai",
+    provider: "deepseek",
     baseUrl: "",
-    model: "gpt-4.1-mini",
+    model: "deepseek-flash",
     apiKey: "",
     aiButton: "important",
     refreshMinutes: "20",
@@ -241,8 +240,10 @@ export async function publicSettings(): Promise<PublicSettings> {
     refreshMinutes: Number((await getSetting("refreshMinutes")) || "20"),
     attentionEnabled: (await getSetting("attentionEnabled")) !== "0",
     learnHidden: (await getSetting("learnHidden")) !== "0",
-    hidden: stories.slice(-30).reverse().map(({ id, title }) => ({ id, title })),
-    tiredWords: tiredWords(buildMuteModel(stories)),
+    hidden: stories
+      .slice(-30)
+      .reverse()
+      .map(({ id, title, mode, keys, words, topic }) => ({ id, title, mode, words: words || keys, topic })),
     sources: await listSources(),
   };
 }

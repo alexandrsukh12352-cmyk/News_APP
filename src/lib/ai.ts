@@ -21,6 +21,8 @@ function endpoint(provider: ProviderId): string {
 
 function inferProvider(key: string, configured: ProviderId): ProviderId {
   if (configured !== "openai") return configured;
+  // DeepSeek keys are "sk-" and 32 hex digits; older installs saved them under OpenAI.
+  if (/^sk-[0-9a-f]{32}$/.test(key)) return "deepseek";
   if (key.startsWith("xai-")) return "xai";
   if (key.startsWith("sk-ant-")) return "anthropic";
   if (key.startsWith("sk-or-")) return "openrouter";

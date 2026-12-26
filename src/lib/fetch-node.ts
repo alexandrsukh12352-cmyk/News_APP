@@ -1,11 +1,24 @@
 import { lookup } from "node:dns/promises";
 import http from "node:http";
 import https from "node:https";
+import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
 
 function bareHost(host: string): string {
   const lower = host.toLowerCase();
   if (lower.startsWith("[") && lower.endsWith("]")) return lower.slice(1, -1);
   return lower;
+}
+
+/** Some servers compress even when not asked to. */
+function unpack(body: Buffer, encoding: string | undefined): Uint8Array<ArrayBuffer> {
+  try {
+    if (encoding === "gzip") return new Uint8Array(gunzipSync(body));
+    if (encoding === "br") return new Uint8Array(brotliDecompressSync(body));
+    if (encoding === "deflate") return new Uint8Array(inflateSync(body));
+  } catch {
+    // A mislabelled body is passed on as it came.
+  }
+  return new Uint8Array(body);
 }
 
 export async function pinnedFetch(
@@ -53,7 +66,9 @@ export async function pinnedFetch(
         const chunks: Buffer[] = [];
         response.on("data", (chunk) => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
         response.on("end", () => {
-          const result = new Response(Buffer.concat(chunks), { status: response.statusCode || 502 });
+          const result = new Response(unpack(Buffer.concat(chunks), response.headers["content-encoding"]), {
+            status: response.statusCode || 502,
+          });
           for (const [key, value] of Object.entries(response.headers)) {
             if (typeof value === "string") result.headers.set(key, value);
             else if (Array.isArray(value)) result.headers.set(key, value.join(", "));

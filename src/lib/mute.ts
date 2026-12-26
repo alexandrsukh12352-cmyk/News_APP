@@ -1,97 +1,75 @@
 import { tokens } from "./text";
 
-/** One story the reader hid. Everything the feed learns comes from this list. */
+/** How far the reader wants a hidden story to reach. */
+export type HideMode = "one" | "similar" | "topic";
+
 export type HiddenStory = {
   id: string;
   title: string;
-  /** false after the reader resets learning: the story stays hidden, its words stop counting. */
-  learn: boolean;
+  mode: HideMode;
+  /** Stems that mark similar stories or the whole topic. */
+  keys: string[];
+  /** The same words as the reader saw them. */
+  words?: string[];
+  /** Name of the topic, shown in settings. */
+  topic?: string;
 };
 
-export type MuteModel = {
-  stories: Set<string>[];
-  /** stem -> in how many hidden stories it appeared */
-  counts: Map<string, number>;
-  /** stem -> readable word for the settings screen */
-  words: Map<string, string>;
-};
+export type HideIdea = { topic: string; similar: string[]; topicWords: string[] };
 
 const STOP = new Set(
   (
     "после который которые также этого будет может более через своих новости сообщил сообщили заявил заявила " +
     "рассказал рассказали назвал назвали ученые учёные ученых исследователи исследование новый новая новые нового " +
     "первый первая первые почему россии россия российский москве москва президент сегодня вчера года году лет " +
-    "about after their which would could scientists researchers says said first years people"
+    "обновил максимум предупредило предупредили назвал тасс интерфакс коммерсант ведомости about after their which would could scientists researchers says said first years people"
   )
     .split(" ")
     .map(stem),
 );
 
-function stem(word: string): string {
-  return word.replace(/ё/g, "е").slice(0, 6);
+export function stem(word: string): string {
+  return word.toLowerCase().replace(/ё/g, "е").slice(0, 6);
 }
 
-function stems(title: string): Map<string, string> {
+/** Readable words of a headline that say what it is about. */
+export function keyWords(title: string): string[] {
   const found = new Map<string, string>();
   for (const word of tokens(title)) {
-    if (word.length < 4 || /^\d+$/.test(word)) continue;
     const key = stem(word);
-    if (!STOP.has(key) && !found.has(key)) found.set(key, word);
+    if (word.length >= 4 && !/^\d+$/.test(word) && !STOP.has(key) && !found.has(key)) found.set(key, word);
   }
-  return found;
+  return [...found.values()];
 }
 
-export function buildMuteModel(hidden: HiddenStory[]): MuteModel {
-  const model: MuteModel = { stories: [], counts: new Map(), words: new Map() };
-  for (const story of hidden) {
-    if (!story.learn) continue;
-    const found = stems(story.title);
-    model.stories.push(new Set(found.keys()));
-    for (const [key, word] of found) {
-      model.counts.set(key, (model.counts.get(key) || 0) + 1);
-      if (!model.words.has(key)) model.words.set(key, word);
-    }
-  }
-  return model;
+/** Offline guess, used without an API key or when the model does not answer. */
+export function wordIdea(title: string): HideIdea {
+  const words = keyWords(title);
+  return { topic: words.slice(0, 2).join(", "), similar: words.slice(0, 6), topicWords: words.slice(0, 3) };
 }
 
-/** Share of current headlines that contain each stem: words that are everywhere say nothing about taste. */
-export function stemShare(titles: string[]): Map<string, number> {
-  const share = new Map<string, number>();
-  for (const title of titles) {
-    for (const key of stems(title).keys()) share.set(key, (share.get(key) || 0) + 1 / titles.length);
-  }
-  return share;
+export function buildStory(id: string, title: string, mode: HideMode, idea: HideIdea = wordIdea(title)): HiddenStory {
+  const words = mode === "similar" ? idea.similar : mode === "topic" ? idea.topicWords : [];
+  const single = words.flatMap((word) => word.split(/\s+/)).filter((word) => word.length >= 3);
+  const keys = [...new Set(single.map(stem))];
+  return { id, title, mode, keys, words: single, ...(mode === "topic" && idea.topic ? { topic: idea.topic } : {}) };
 }
-
-const TIRED_AFTER = 3;
-const VERY_TIRED_AFTER = 5;
-const COMMON_SHARE = 0.05;
 
 /**
- * A story is muted for one of two reasons:
- * 1. it retells a single hidden story (at least 3 shared words and half of the headline);
- * 2. its headline is about something hidden again and again (two words hidden 3+ times, or one hidden 5+ times).
+ * A retelling of a hidden story (at least 3 shared words and half of the headline) is always muted.
+ * "similar" needs two of its keys in a headline, "topic" needs one. Nothing is learned beyond this list,
+ * so restoring a story removes all of its influence.
  */
-export function isMuted(title: string, model: MuteModel, share: Map<string, number> = new Map()): boolean {
-  if (!model.stories.length) return false;
-  const words = [...stems(title).keys()];
-  if (!words.length) return false;
-  for (const story of model.stories) {
-    const shared = words.filter((key) => story.has(key)).length;
-    if (shared >= 3 && shared / Math.min(words.length, story.size) >= 0.5) return true;
-  }
-  const tired = words
-    .filter((key) => (share.get(key) || 0) <= COMMON_SHARE)
-    .map((key) => model.counts.get(key) || 0)
-    .filter((count) => count >= TIRED_AFTER);
-  return tired.length >= 2 || tired.some((count) => count >= VERY_TIRED_AFTER);
-}
-
-export function tiredWords(model: MuteModel): string[] {
-  return [...model.counts]
-    .filter(([, count]) => count >= TIRED_AFTER)
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 12)
-    .map(([key]) => model.words.get(key) || key);
+export function isMuted(title: string, hidden: HiddenStory[]): boolean {
+  if (!hidden.length) return false;
+  const words = [...new Set(tokens(title).map(stem))];
+  const own = keyWords(title).map(stem);
+  return hidden.some((story) => {
+    const other = new Set(keyWords(story.title).map(stem));
+    const shared = own.filter((key) => other.has(key)).length;
+    if (shared >= 3 && shared / Math.min(own.length, other.size) >= 0.5) return true;
+    if (!story.keys.length) return false;
+    const hits = story.keys.filter((key) => words.some((word) => word.startsWith(key))).length;
+    return hits >= (story.mode === "topic" ? 1 : Math.min(2, story.keys.length));
+  });
 }

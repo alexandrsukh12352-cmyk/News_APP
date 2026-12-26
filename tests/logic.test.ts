@@ -4,48 +4,90 @@ import { apkUpdate } from "../src/lib/app-update";
 import { translationChunks } from "../src/lib/ai";
 import { classify } from "../src/lib/classify";
 import { dedupeEvents, localRange, shareCoordinates, sortEvents, type DayEvent } from "../src/lib/events";
-import { buildMuteModel, isMuted, tiredWords } from "../src/lib/mute";
+import { parseDvach, parsePanorama } from "../src/lib/boards";
+import { importance } from "../src/lib/importance";
+import { classifyInterests } from "../src/lib/interests";
+import { buildStory, isMuted } from "../src/lib/mute";
+import { pickToday } from "../src/lib/today";
 import { decodeText } from "../src/lib/net";
-import { importance } from "../src/lib/pipeline";
 import { htmlToText, stripHtml, toParagraphs } from "../src/lib/text";
 import { parseVlEvents, vlSlot } from "../src/lib/vl-afisha";
 import type { ClusterCard } from "../src/lib/types";
 
-const hide = (...titles: string[]) => buildMuteModel(titles.map((title, index) => ({ id: String(index), title, learn: true })));
+const hidden = (title: string, mode: "one" | "similar" | "topic" = "one") => [buildStory("x", title, mode)];
 
-test("hiding a story removes its retellings", () => {
-  const model = hide("Собянин открыл новую станцию метро на юге Москвы");
-  assert.equal(isMuted("На юге Москвы открыли станцию метро, сообщил Собянин", model), true);
+test("hiding one story removes only it and its retellings", () => {
+  const list = hidden("Собянин открыл новую станцию метро на юге Москвы");
+  assert.equal(isMuted("На юге Москвы открыли станцию метро, сообщил Собянин", list), true);
+  assert.equal(isMuted("Собянин рассказал о ремонте метро", list), false);
 });
 
-test("hiding one story does not remove others that share common words", () => {
-  const model = hide("Правительство России увеличило расходы бюджета на дороги");
-  assert.equal(isMuted("Правительство России обсудило поддержку школ", model), false);
-  assert.equal(isMuted("Расходы бюджета на науку вырастут", model), false);
+test("\"similar\" needs two words of the story, \"topic\" needs one", () => {
+  const idea = { topic: "криптовалюты", similar: ["биткоин", "криптобиржа", "курс"], topicWords: ["биткоин", "блокчейн", "криптовалюта"] };
+  const similar = [buildStory("x", "Курс биткоина обновил максимум на криптобирже", "similar", idea)];
+  const topic = [buildStory("x", "Курс биткоина обновил максимум на криптобирже", "topic", idea)];
+  assert.equal(isMuted("Криптобиржа приостановила вывод биткоинов", similar), true);
+  assert.equal(isMuted("В банке обсудили блокчейн", similar), false);
+  assert.equal(isMuted("В банке обсудили блокчейн", topic), true);
+  assert.equal(isMuted("Курс доллара снизился", topic), false);
 });
 
-test("unrelated hidden stories do not add up to a mute", () => {
-  const model = hide("Цены на бензин выросли в Сибири", "Футбольный клуб сменил тренера", "Актёр получил премию за роль");
-  assert.equal(isMuted("Цены на премию для тренера обсудили актёры", model), false);
+test("a restored story has no influence left", () => {
+  assert.equal(isMuted("Криптобиржа приостановила вывод биткоинов", []), false);
 });
 
-test("a topic goes away after three hidden stories", () => {
-  const two = hide("Курс биткоина упал на криптобирже", "Биткоин обновил максимум криптобиржи");
-  const three = hide(
-    "Курс биткоина упал на криптобирже",
-    "Биткоин обновил максимум криптобиржи",
-    "Криптобиржа остановила вывод биткоинов",
-  );
-  const next = "Биткоин подорожал после заявления криптобиржи";
-  assert.equal(isMuted(next, two), false);
-  assert.equal(isMuted(next, three), true);
-  assert.ok(tiredWords(three).length >= 2);
+test("AI news is tagged without a science word", () => {
+  assert.ok(classify("Искусственный интеллект научился писать код").tags.includes("ai"));
+  assert.ok(classify("OpenAI представила новую модель GPT").tags.includes("ai"));
+  assert.equal(classify("Искусственное дыхание спасло пловца").tags.includes("ai"), false);
 });
 
-test("words that fill the whole feed are not treated as taste", () => {
-  const model = hide(...Array.from({ length: 5 }, (_, index) => `Трамп ${["голосование", "гольф", "суд", "речь", "визит"][index]}`));
-  assert.equal(isMuted("Трамп встретился с послом", model, new Map([["трамп", 0.2]])), false);
-  assert.equal(isMuted("Трамп встретился с послом", model, new Map([["трамп", 0.01]])), true);
+test("interests find AI, data and statistics but not \"a series of attacks\"", () => {
+  assert.deepEqual(classifyInterests("Теория вероятностей объяснила парадокс").subs, ["stats"]);
+  assert.deepEqual(classifyInterests("OpenAI представила новую модель").subs, ["ai"]);
+  assert.equal(classifyInterests("A series of attacks on the city").interests.length, 0);
+  assert.deepEqual(classifyInterests("Сталин велел создать нейросеть", ["humor"]).interests, ["humor"]);
+  assert.deepEqual(classifyInterests("Три интервала слияния", ["data"], ["sql"]).subs, ["sql"]);
+});
+
+test("panorama.pub front page gives titles with pictures", () => {
+  const html = `<a href="/news/kot-izbran" data-ui2-ajax class="x" data-bg-image-webp="https://panorama.pub/a.webp" data-bg-image-jpeg="https://panorama.pub/a.jpg" > <div class="t"> Кот избран мэром </div> </a>`;
+  const listed = `<a href="/news/drugoe" class="y"> <div><picture><img loading="lazy" src="https://panorama.pub/b.jpg"></picture></div> <div class="pt-2"> <div class="flex text-xs"> <div> 12 </div> </div> Второй заголовок </div> <div class="mt-1 flex text-xs"> <div> 17 </div> </div> </a>`;
+  assert.deepEqual(parsePanorama(html + listed).map((entry) => entry.title), ["Кот избран мэром", "Второй заголовок"]);
+  const [item] = parsePanorama(html + html);
+  assert.equal(item.title, "Кот избран мэром");
+  assert.equal(item.imageUrl, "https://panorama.pub/a.jpg");
+  assert.equal(parsePanorama(html + html).length, 1);
+});
+
+test("2ch threads with swearing, stale or pinned are dropped", () => {
+  const now = 1_800_000_000_000;
+  const thread = (num: number, subject: string, extra = {}) => ({ num, subject, posts_count: 50, timestamp: now / 1000 - 3600, sticky: "0", ...extra });
+  const json = JSON.stringify({
+    threads: [
+      thread(1, "Тред про постпанк"),
+      thread(2, "Какая же это хуйня"),
+      thread(3, "Закреплённый тред", { sticky: "5" }),
+      thread(4, "Старый тред про панк", { timestamp: 1 }),
+    ],
+  });
+  assert.deepEqual(parseDvach(json, now).map((item) => item.url), ["https://2ch.hk/mu/res/1.html"]);
+});
+
+test("the daily list is short and keeps places for own interests", () => {
+  const now = 1e12;
+  const card = (id: string, sources: number, interests: string[] = []) =>
+    ({
+      id,
+      interests,
+      sources: Array.from({ length: sources }, (_, i) => ({ id: String(i), name: "" })),
+      publishedAt: new Date(now - 3_600_000).toISOString(),
+    }) as unknown as ClusterCard;
+  const news = Array.from({ length: 12 }, (_, i) => card(`n${i}`, (i % 3) + 1));
+  const list = pickToday(news, [card("a", 1, ["data"]), card("m", 1, ["music"])], now);
+  assert.equal(list.length, 7);
+  assert.equal(list[0].reason, "пишут 3 издания");
+  assert.deepEqual(list.slice(-2).map((item) => item.card.id), ["a", "m"]);
 });
 
 test("article text keeps paragraphs", () => {

@@ -15,6 +15,7 @@ import {
   deleteSource,
   deleteThread,
   getArticle,
+  getSetting,
   listArticles,
   listMessages,
   listSources,
@@ -43,7 +44,9 @@ import { loadVlDetails } from "./vl-afisha";
 import { mapConfigResponse, mapTileResponse } from "./map-tiles";
 import { updatesForWatch, watchTokens } from "./saved";
 import { searchNews, searchScience } from "./research";
-import { clearLearning, hideCard, restoreCard } from "./taste";
+import { clearLearning, hideCard, hideIdea, restoreCard } from "./taste";
+import type { HideIdea, HideMode } from "./mute";
+import { pickToday, TODAY_SIZE } from "./today";
 import { hashId } from "./text";
 import type {
   AgentMode,
@@ -78,6 +81,8 @@ export async function handleApi(request: Request): Promise<Response> {
   if (path === "/api/chat" && request.method === "POST") return chatPost(request);
   if (path === "/api/chat" && request.method === "DELETE") return chatDelete(url);
   if (path === "/api/hide" && request.method === "POST") return hidePost(request);
+  if (path === "/api/hide-idea" && request.method === "POST") return hideIdeaPost(request);
+  if (path === "/api/today" && request.method === "GET") return todayGet();
   if (path === "/api/saved" && request.method === "GET") return savedGet();
   if (path === "/api/saved" && request.method === "POST") return savedPost(request);
 
@@ -153,7 +158,7 @@ async function feed(url: URL) {
     const lane = url.searchParams.get("lane") === "platforms" ? "platforms" : "main";
     const viewParam = url.searchParams.get("view");
     const view: FeedView =
-      viewParam === "bookmarks" || viewParam === "digest" || viewParam === "watch" ? viewParam : "feed";
+      viewParam === "bookmarks" || viewParam === "watch" ? viewParam : "feed";
     const bookmarks = view === "bookmarks" ? await listBookmarks() : [];
     const needsRefresh =
       view === "feed" &&
@@ -166,7 +171,7 @@ async function feed(url: URL) {
           lane === "platforms" ? "platforms" : url.searchParams.get("shelf") === "interests" ? "interests" : "all",
         )));
     const filters: FeedFilters = {
-      recency: view === "digest" ? "today" : ((url.searchParams.get("recency") as Recency) || "today"),
+      recency: (url.searchParams.get("recency") as Recency) || "today",
       customFrom: url.searchParams.get("from") || undefined,
       customTo: url.searchParams.get("to") || undefined,
       topics: split<Topic>(url.searchParams.get("topics")),
@@ -248,14 +253,78 @@ async function translate() {
   }
 }
 
+async function hideIdeaPost(request: Request) {
+  if (!(await takeLimit("hide-idea", 20, 60_000))) return limitResponse("Подождите немного.");
+  const body = (await request.json()) as { title?: string };
+  return Response.json(await hideIdea((body.title || "").slice(0, 180)));
+}
+
+/** The list for the day stays the same while it is being read, so it is stored by article ids. */
+async function todayGet() {
+  try {
+    const base: FeedFilters = {
+      recency: "3days",
+      topics: [],
+      tags: [],
+      countries: [],
+      sources: [],
+      unreadOnly: false,
+      multiOnly: false,
+      attentionOnly: false,
+      mode: null,
+      shelf: "news",
+      lane: "main",
+      view: "feed",
+    };
+    const news = await buildCards({ ...base, recency: "today" });
+    const interests = await buildCards({ ...base, shelf: "interests" });
+    const day = new Date().toLocaleDateString("sv");
+    let stored: { day?: string; items?: { article: string; reason: string }[] } = {};
+    try {
+      stored = JSON.parse((await getSetting("today")) || "{}");
+    } catch {
+      stored = {};
+    }
+    const byArticle = new Map([...news, ...interests].flatMap((card) => card.articleIds.map((id) => [id, card])));
+    let items = stored.day === day
+      ? (stored.items || []).flatMap((item) => {
+          const card = byArticle.get(item.article);
+          return card ? [{ card, reason: item.reason }] : [];
+        })
+      : [];
+    // A list made before the feeds were loaded is too short to keep.
+    if (items.length < TODAY_SIZE - 2) {
+      items = pickToday(news, interests, Date.now());
+      await setSetting(
+        "today",
+        JSON.stringify({ day, items: items.map((item) => ({ article: item.card.articleIds[0], reason: item.reason })) }),
+      );
+    }
+    return Response.json({ items });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Подборка не загрузилась";
+    return Response.json({ error: message, items: [] }, { status: 500 });
+  }
+}
+
 async function hidePost(request: Request) {
   if (!(await takeLimit("hide", 30, 60_000))) {
     return limitResponse("Скрывать новости можно чуть позже.");
   }
   try {
-    const body = (await request.json()) as { id?: string; title?: string };
+    const body = (await request.json()) as { id?: string; title?: string; mode?: string; idea?: HideIdea };
     if (!body.id || body.id.length > 80) return Response.json({ error: "Новость не указана" }, { status: 400 });
-    await hideCard(body.id, body.title || "Скрытая новость");
+    const mode: HideMode = body.mode === "similar" || body.mode === "topic" ? body.mode : "one";
+    const words = (value: unknown) =>
+      Array.isArray(value) ? value.filter((word): word is string => typeof word === "string").slice(0, 8) : [];
+    const idea = body.idea
+      ? {
+          topic: String(body.idea.topic || "").slice(0, 40),
+          similar: words(body.idea.similar),
+          topicWords: words(body.idea.topicWords),
+        }
+      : undefined;
+    await hideCard(body.id, body.title || "Скрытая новость", mode, idea);
     await flush();
     return Response.json({ ok: true });
   } catch (error) {

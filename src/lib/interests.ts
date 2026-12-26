@@ -116,8 +116,7 @@ const RULES: {
       "черное зеркало",
       "тьма",
       "разделение",
-      "series",
-      "episode",
+      "tv series",
       "black mirror",
       "dark netflix",
       "severance",
@@ -127,7 +126,7 @@ const RULES: {
     subs: [
       {
         id: "shows",
-        words: ["сериал", "эпизод", "трейлер", "сезона", "сезоне", "series", "episode", "netflix", "hbo"],
+        words: ["сериал", "эпизод", "трейлер", "сезона", "сезоне", "tv series", "netflix", "hbo"],
       },
     ],
   },
@@ -139,7 +138,6 @@ const RULES: {
       "морал",
       "порок",
       "эволюц",
-      "смысл",
       "ethic",
       "moral",
       "evolution",
@@ -180,23 +178,31 @@ const RULES: {
   },
   {
     id: "study",
+    words: ["английск", "english language", "grammar", "vocabulary"],
+    subs: [{ id: "english", words: ["английск", "english language", "grammar", "vocabulary"] }],
+  },
+  {
+    id: "data",
     words: [
-      "sql",
-      "баз данных",
-      "статистик",
-      "английск",
-      "анализ данных",
-      "базы данных",
-      "database",
-      "statistic",
-      "english language",
-      "dataset",
+      "нейросет", "искусственный интеллект", "искусственного интеллекта", "искусственным интеллектом",
+      "машинное обучение", "машинного обучения", "языковая модель", "языковой модели", "языковых моделей",
+      "chatgpt", "openai", "anthropic", "deepseek", "artificial intelligence", "machine learning",
+      "sql", "баз данных", "базы данных", "анализ данных", "анализа данных", "статистик", "вероятност",
+      "database", "dataset", "statistic", "probability",
     ],
-    exact: ["sql"],
+    exact: ["ии", "ai", "llm", "gpt"],
     subs: [
-      { id: "sql", words: ["sql", "баз данных", "запрос", "таблиц", "database", "postgres", "query"] },
-      { id: "stats", words: ["статистик", "вероятн", "выборк", "statistic", "probability"] },
-      { id: "english", words: ["английск", "english language", "grammar", "vocabulary"] },
+      {
+        id: "ai",
+        words: [
+          "нейросет", "искусственный интеллект", "искусственного интеллекта", "искусственным интеллектом",
+          "машинное обучение", "машинного обучения", "языковая модель", "языковой модели", "языковых моделей",
+          "chatgpt", "openai", "anthropic", "deepseek", "artificial intelligence", "machine learning",
+        ],
+        exact: ["ии", "ai", "llm", "gpt"],
+      },
+      { id: "sql", words: ["sql", "баз данных", "базы данных", "postgres", "database"] },
+      { id: "stats", words: ["статистик", "вероятност", "выборк", "statistic", "probability"] },
     ],
   },
   {
@@ -254,6 +260,15 @@ export const INTERESTS: { id: InterestId; label: string; subs: { id: InterestSub
     ],
   },
   {
+    id: "data",
+    label: "ИИ и данные",
+    subs: [
+      { id: "ai", label: "ИИ" },
+      { id: "sql", label: "SQL" },
+      { id: "stats", label: "Статистика и вероятности" },
+    ],
+  },
+  {
     id: "books",
     label: "Книги и искусство",
     subs: [
@@ -281,15 +296,8 @@ export const INTERESTS: { id: InterestId; label: string; subs: { id: InterestSub
       { id: "society", label: "Общество" },
     ],
   },
-  {
-    id: "study",
-    label: "Учёба",
-    subs: [
-      { id: "sql", label: "SQL" },
-      { id: "stats", label: "Статистика" },
-      { id: "english", label: "Английский" },
-    ],
-  },
+  { id: "study", label: "Учёба", subs: [{ id: "english", label: "Английский" }] },
+  { id: "humor", label: "Юмор", subs: [] },
   { id: "philosophy", label: "Философия", subs: [] },
   {
     id: "past",
@@ -308,10 +316,13 @@ export const INTEREST_LABELS: Record<InterestId, string> = Object.fromEntries(
 export function classifyInterests(
   text: string,
   hints: InterestId[] = [],
+  subHints: InterestSub[] = [],
 ): { interests: InterestId[]; subs: InterestSub[] } {
+  // Satire stays in its own section: a joke about AI is not AI news.
+  if (hints.includes("humor")) return { interests: ["humor"], subs: [] };
   const hay = ` ${text.toLowerCase()} `;
   const interests = new Set<InterestId>(hints);
-  const subs = new Set<InterestSub>();
+  const subs = new Set<InterestSub>(subHints);
   for (const rule of RULES) {
     const matched = hits(hay, rule.words, rule.exact);
     if (matched) interests.add(rule.id);

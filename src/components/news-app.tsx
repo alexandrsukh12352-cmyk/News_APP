@@ -9,7 +9,6 @@ import {
   Eye,
   EyeOff,
   Flame,
-  ListChecks,
   MessageSquare,
   Newspaper,
   RefreshCw,
@@ -20,6 +19,9 @@ import {
 } from "lucide-react";
 import { TAG_FILTER_LABELS, TAG_LABELS } from "@/lib/classify";
 import { INTEREST_LABELS, INTERESTS } from "@/lib/interests";
+import { HideSheet } from "@/components/hide-sheet";
+import { TodayStrip } from "@/components/today-strip";
+import type { HideIdea, HideMode } from "@/lib/mute";
 import { AndroidUpdate } from "@/components/android-update";
 import { DesktopChrome } from "@/components/desktop-chrome";
 import { EventsPane } from "@/components/events-pane";
@@ -81,7 +83,6 @@ const SCIENCE_TAGS = Object.entries(TAG_FILTER_LABELS) as [ScienceTag, string][]
 const VIEWS: { id: FeedView; label: string; icon: typeof Bell }[] = [
   { id: "bookmarks", label: "Закладки", icon: Bookmark },
   { id: "watch", label: "Слежение", icon: Bell },
-  { id: "digest", label: "Сводка дня", icon: ListChecks },
 ];
 
 const MARK_COLORS = ["#2348c9", "#0f766e", "#8a3ffc", "#a2425f", "#475569", "#8a5a00"];
@@ -288,6 +289,7 @@ export function NewsApp() {
   const [story, setStory] = useState<StoryPayload | null>(null);
   const [storyLoading, setStoryLoading] = useState(false);
   const [status, setStatus] = useState("");
+  const [hideTarget, setHideTarget] = useState<ClusterCard | null>(null);
   const feedRef = useRef<HTMLDivElement>(null);
   const holdTimer = useRef<number | null>(null);
   const held = useRef(false);
@@ -536,6 +538,10 @@ export function NewsApp() {
 
   async function refresh(scope: "all" | "interests" | "platforms" = "all") {
     setStatus("Обновляю ленты…");
+    // Sources are stored one by one, so the list can fill while the slow ones are still answering.
+    const poll = window.setInterval(() => {
+      if (cardsRef.current.length < 24) void loadFeed();
+    }, 2500);
     try {
       const response = await fetch(
         scope === "all" ? "/api/refresh" : `/api/refresh?shelf=${scope}`,
@@ -568,21 +574,24 @@ export function NewsApp() {
     } catch (err) {
       setStatus(err instanceof Error ? err.message : "Обновить ленту не удалось.");
       setLoading(false);
+    } finally {
+      window.clearInterval(poll);
     }
   }
 
-  async function hideCard(card: ClusterCard) {
+  async function hideCard(card: ClusterCard, mode: HideMode, idea: HideIdea) {
     const response = await fetch("/api/hide", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ id: card.id, title: card.title }),
+      body: JSON.stringify({ id: card.id, title: card.title, mode, idea }),
     });
     if (!response.ok) {
       setStatus("Скрыть новость не удалось.");
       return;
     }
     setCards((current) => current.filter((item) => item.id !== card.id));
-    setStatus("Новость скрыта. Похожие можно снова показать в настройках.");
+    setStatus("Скрыто. Вернуть можно в настройках, на вкладке «Лента».");
+    if (mode !== "one") await loadFeed();
     const settingsResponse = await fetch("/api/settings");
     if (settingsResponse.ok) setSettings(await readJson<PublicSettings>(settingsResponse));
   }
@@ -989,14 +998,18 @@ export function NewsApp() {
             <p className="empty">
               {filters.view === "bookmarks"
                 ? "Закладок пока нет. На карточке нажмите «В закладки»."
-                : filters.view === "digest"
-                  ? "За сегодня пока нет заметных материалов для сводки дня."
                   : filters.lane === "platforms"
                     ? "На площадках пока пусто. Обновите ленту или смените период. Мусорные заголовки сюда не попадают."
                     : filters.shelf === "interests"
                       ? "По этим интересам пока пусто. Обновите ленту или смените период."
                       : "По этим фильтрам новостей нет. Смените период или обновите ленту."}
             </p>
+          ) : null}
+          {view === "feed" && filters.shelf !== "interests" && filters.lane !== "platforms" && !filters.mode ? (
+            <TodayStrip
+              version={cards[0]?.id || ""}
+              onOpen={(item) => openStory(item.card)}
+            />
           ) : null}
           <div className="card-grid">
             {filters.view !== "watch" ? (loadedQuery === query ? cards : []).map((card) => (
@@ -1065,7 +1078,7 @@ export function NewsApp() {
                   onPointerUp={(event) => event.stopPropagation()}
                   onClick={(event) => event.stopPropagation()}
                 >
-                  <button className="card-tool" aria-label="Скрыть" title="Скрыть" onClick={() => void hideCard(card)}>
+                  <button className="card-tool" aria-label="Скрыть" title="Скрыть" onClick={() => setHideTarget(card)}>
                     <EyeOff size={18} />
                   </button>
                   <button
@@ -1438,6 +1451,17 @@ export function NewsApp() {
         </div>
       ) : null}
 
+      {hideTarget ? (
+        <HideSheet
+          title={hideTarget.title}
+          onClose={() => setHideTarget(null)}
+          onChoose={(mode, idea) => {
+            setHideTarget(null);
+            void hideCard(hideTarget, mode, idea);
+          }}
+        />
+      ) : null}
+
       {watchCard ? (
         <div className="overlay center">
           <button className="overlay-dim" aria-label="Закрыть слежение" onClick={() => setWatchCard(null)} />
@@ -1619,7 +1643,6 @@ function refreshScopeOf(query: string): "all" | "interests" | "platforms" {
 function filterCaption(filters: FeedFilters): string {
   if (filters.view === "bookmarks") return "Закладки";
   if (filters.view === "watch") return "Слежение";
-  if (filters.view === "digest") return "Сводка дня";
   if (filters.lane === "platforms" && filters.shelf === "interests") return "Площадки в интересах";
   if (filters.lane === "platforms") return "Площадки в новостях";
   if (filters.shelf === "interests" && filters.interests?.length === 1) {
@@ -1647,17 +1670,17 @@ function filterProfile(filters: FeedFilters) {
       !platforms &&
       filters.interests?.length === 1 &&
       Boolean(INTERESTS.find((item) => item.id === filters.interests?.[0])?.subs.length),
-    sources: view === "feed" || view === "bookmarks" || view === "digest",
+    sources: view === "feed" || view === "bookmarks",
     unread: view !== "watch",
-    multi: (news && !platforms) || view === "digest",
-    attention: news || view === "digest",
+    multi: news && !platforms,
+    attention: news,
     watchKind: view === "watch",
   };
 }
 
 function sourcesForFilter(sources: SourceDef[], filters: FeedFilters): SourceDef[] {
   return sources.filter((source) => {
-    if (filters.view === "bookmarks" || filters.view === "digest") return true;
+    if (filters.view === "bookmarks") return true;
     if (filters.lane === "platforms") {
       if (source.shelf !== "platform") return false;
       if (filters.shelf === "interests") return source.id !== "dzen-politics";
@@ -1918,26 +1941,30 @@ function SettingsPanel({
               </label>
               <label className="check-row">
                 <Switch checked={learnHidden} onCheckedChange={(checked) => setLearnHidden(Boolean(checked))} />
-                Скрывать похожие на те, что я убрал
+                Учитывать скрытые новости
               </label>
-              {settings.tiredWords?.length ? (
-                <p className="muted">
-                  Реже показываю новости про: {settings.tiredWords.join(", ")}.{" "}
+              <p className="muted">
+                Верните новость, и она перестанет влиять на ленту.{" "}
+                {hidden.some((item) => item.mode !== "one") ? (
                   <button className="text-btn" onClick={() => void resetLearning()}>
-                    Забыть
+                    Не скрывать похожие ни для одной
                   </button>
-                </p>
-              ) : (
-                <p className="muted">
-                  Пересказы скрытой новости пропадают сразу. Тема уходит из ленты, когда вы скрыли по ней три новости.
-                </p>
-              )}
+                ) : null}
+              </p>
               {hidden.length ? (
                 <div className="hidden-list">
                   <h3>Скрытые новости</h3>
                   {hidden.map((item) => (
                     <div key={item.id} className="check-row">
-                      <span>{item.title}</span>
+                      <span>
+                        {item.title}
+                        {item.mode !== "one" ? (
+                          <small>
+                            {item.mode === "topic" ? `вся тема${item.topic ? ` «${item.topic}»` : ""}` : "и похожие"}:{" "}
+                            {item.words.join(", ")}
+                          </small>
+                        ) : null}
+                      </span>
                       <Button variant="outline" onClick={() => void restoreHidden(item.id)}>
                         Вернуть
                       </Button>

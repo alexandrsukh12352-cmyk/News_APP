@@ -43,7 +43,7 @@ export type ProviderId =
 
 export type FeedShelf = "news" | "interests";
 export type FeedLane = "main" | "platforms";
-export type FeedView = "feed" | "bookmarks" | "watch" | "digest";
+export type FeedView = "feed" | "bookmarks" | "watch";
 export type WatchKind = "story" | "topic";
 
 export type InterestId =
@@ -53,6 +53,8 @@ export type InterestId =
   | "thought"
   | "person"
   | "study"
+  | "data"
+  | "humor"
   | "past"
   | "philosophy";
 
@@ -69,6 +71,7 @@ export type InterestSub =
   | "brain"
   | "personality"
   | "society"
+  | "ai"
   | "sql"
   | "stats"
   | "english"
@@ -89,6 +92,8 @@ export interface SourceDef {
   kind: "news" | "economy" | "science" | "agency";
   shelf?: "news" | "interest" | "platform";
   interests?: InterestId[];
+  /** Refinement every story of this source gets, whatever its headline says. */
+  subs?: InterestSub[];
   enabled: boolean;
   builtin: boolean;
   note?: string;
@@ -118,6 +123,8 @@ export interface ArticleRecord {
   viewed: boolean;
   originHint: string | null;
   fetchedBody: boolean;
+  /** The article page was already asked for a picture. */
+  imageTried?: boolean;
   /** Raised when text extraction changes, so old bodies are fetched and translated again. */
   textVersion?: number;
 }
@@ -208,8 +215,7 @@ export interface PublicSettings {
   refreshMinutes: number;
   attentionEnabled: boolean;
   learnHidden: boolean;
-  tiredWords: string[];
-  hidden: { id: string; title: string }[];
+  hidden: { id: string; title: string; mode: "one" | "similar" | "topic"; words: string[]; topic?: string }[];
   sources: SourceDef[];
 }
 

@@ -448,10 +448,11 @@ body:has(.desktop-titlebar) nextjs-portal {
 .news-card {
   display: grid;
   flex: none;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-areas:
-    "body photo"
-    "tools tools";
+    "photo"
+    "body"
+    "tools";
   border: 1px solid var(--line);
   border-radius: 14px;
   background: var(--panel);
@@ -461,19 +462,15 @@ body:has(.desktop-titlebar) nextjs-portal {
 }
 
 .news-card.no-photo {
-  grid-template-columns: minmax(0, 1fr);
   grid-template-areas:
     "body"
     "tools";
+  border-left: 4px solid var(--primary);
 }
 
 .card-photo {
   grid-area: photo;
-  align-self: start;
-  width: 92px;
-  height: 92px;
-  margin: 12px 12px 0 0;
-  border-radius: 10px;
+  height: 190px;
   overflow: hidden;
   background: var(--soft);
 }
@@ -486,22 +483,6 @@ body:has(.desktop-titlebar) nextjs-portal {
 
 .news-card.no-photo .card-photo {
   display: none;
-}
-
-/* The top story gets the full-width photo. */
-.news-card:first-child:not(.no-photo) {
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-areas:
-    "photo"
-    "body"
-    "tools";
-}
-
-.news-card:first-child .card-photo {
-  width: auto;
-  height: 190px;
-  margin: 0;
-  border-radius: 0;
 }
 
 .card-body {
@@ -521,9 +502,8 @@ body:has(.desktop-titlebar) nextjs-portal {
   overflow: hidden;
 }
 
-.news-card:first-child h2 {
-  font-size: 21px;
-  line-height: 1.25;
+.news-card.no-photo h2 {
+  font-size: 20px;
 }
 
 .news-card.viewed h2 {
@@ -531,7 +511,7 @@ body:has(.desktop-titlebar) nextjs-portal {
 }
 
 .card-summary {
-  display: none;
+  display: -webkit-box;
   margin-top: 6px;
   color: var(--muted-ink);
   font-size: 14px;
@@ -539,10 +519,6 @@ body:has(.desktop-titlebar) nextjs-portal {
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-}
-
-.news-card:first-child .card-summary {
-  display: -webkit-box;
 }
 
 .card-statuses {
@@ -713,6 +689,93 @@ body:has(.desktop-titlebar) nextjs-portal {
   background: transparent;
   color: var(--primary);
   font-weight: 600;
+}
+
+/* ---------- read today, hiding ---------- */
+
+.today-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  max-width: 940px;
+  margin-bottom: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--primary);
+  border-radius: 14px;
+  background: var(--tint);
+  color: var(--ink);
+  text-align: left;
+}
+
+.today-strip > span {
+  color: var(--muted-ink);
+  font-size: 12px;
+}
+
+.today-bar {
+  display: flex;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.today-bar i {
+  flex: 1;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--line-strong);
+}
+
+.today-bar i.read {
+  background: var(--primary);
+}
+
+.today-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.today-item,
+.hide-option {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  margin-top: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--ink);
+  text-align: left;
+}
+
+.today-item b {
+  color: var(--primary);
+  font-size: 12px;
+}
+
+.today-item span,
+.hide-option span {
+  color: var(--muted-ink);
+  font-size: 12px;
+}
+
+.today-item.read {
+  opacity: 0.55;
+}
+
+.hide-option strong {
+  font-size: 15px;
+}
+
+.hidden-list small {
+  display: block;
+  color: var(--muted-ink);
 }
 
 /* ---------- overlays ---------- */
