@@ -1750,6 +1750,7 @@ function SettingsPanel({
   const [attentionEnabled, setAttentionEnabled] = useState(settings.attentionEnabled);
   const [learnHidden, setLearnHidden] = useState(settings.learnHidden);
   const [saved, setSaved] = useState(false);
+  const [saving, setSaving] = useState(false);
   const hidden = settings.hidden || [];
   const [sources, setSources] = useState(settings.sources);
   const [newName, setNewName] = useState("");
@@ -1763,6 +1764,18 @@ function SettingsPanel({
 
   async function save() {
     setError("");
+    setSaved(false);
+    setSaving(true);
+    try {
+      await sendSettings();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Не удалось сохранить");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function sendSettings() {
     const response = await fetch("/api/settings", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -1783,6 +1796,7 @@ function SettingsPanel({
       return;
     }
     onSaved(data);
+    setApiKey("");
     setSaved(true);
   }
 
@@ -1979,8 +1993,8 @@ function SettingsPanel({
           <Button variant="outline" className="round-btn settings-cancel" onClick={onClose}>
             Закрыть
           </Button>
-          <Button className="round-btn" onClick={() => void save()}>
-            Сохранить
+          <Button className="round-btn" onClick={() => void save()} disabled={saving}>
+            {saving ? "Сохраняю…" : "Сохранить"}
           </Button>
         </div>
       </div>

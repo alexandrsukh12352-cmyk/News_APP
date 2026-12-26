@@ -38,6 +38,7 @@ import { limitResponse, takeLimit } from "./limit";
 import { assertPublicUrl } from "./net";
 import { buildCards, feedIsStale, refreshFeeds, translatePending } from "./pipeline";
 import { loadEvents, type EventPeriod } from "./events";
+import { flush } from "@/lib/sql";
 import { loadVlDetails } from "./vl-afisha";
 import { mapConfigResponse, mapTileResponse } from "./map-tiles";
 import { updatesForWatch, watchTokens } from "./saved";
@@ -255,6 +256,7 @@ async function hidePost(request: Request) {
     const body = (await request.json()) as { id?: string; title?: string };
     if (!body.id || body.id.length > 80) return Response.json({ error: "Новость не указана" }, { status: 400 });
     await hideCard(body.id, body.title || "Скрытая новость");
+    await flush();
     return Response.json({ ok: true });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Не удалось скрыть новость";
@@ -340,6 +342,7 @@ async function settingsPost(request: Request) {
       if (source && !source.builtin) await deleteSource(source.id);
     }
 
+    await flush();
     return Response.json(await publicSettings());
   } catch (error) {
     const message = error instanceof Error ? error.message : "Не удалось сохранить настройки";
@@ -555,6 +558,7 @@ async function savedPost(request: Request) {
       });
     }
     if (body.unwatch) await deleteWatch(body.unwatch);
+    await flush();
     return savedGet();
   } catch (error) {
     const message = error instanceof Error ? error.message : "Сохранить не удалось";

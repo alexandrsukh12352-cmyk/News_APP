@@ -32,6 +32,9 @@ export async function sql<T = Record<string, unknown>>(
   return (await (await cache.dbLocal).query<T>(text, params)).rows;
 }
 
+/** The server database writes by itself; the phone build replaces this file. */
+export async function flush() {}
+
 async function startLocal(): Promise<PGlite> {
   const dataDir =
     process.env.NEWS_DATA_DIR ||
