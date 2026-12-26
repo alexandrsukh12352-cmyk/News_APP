@@ -40,6 +40,7 @@ import { assertPublicUrl } from "./net";
 import { buildCards, feedIsStale, refreshFeeds, translatePending } from "./pipeline";
 import { loadEvents, type EventPeriod } from "./events";
 import { flush } from "@/lib/sql";
+import { countCategories } from "./taxonomy";
 import { loadVlDetails } from "./vl-afisha";
 import { mapConfigResponse, mapTileResponse } from "./map-tiles";
 import { updatesForWatch, watchTokens } from "./saved";
@@ -53,15 +54,12 @@ import type {
   Complexity,
   Country,
   FeedFilters,
+  FilterSet,
   FeedShelf,
   FeedView,
   WatchKind,
-  InterestId,
-  InterestSub,
   Recency,
-  ScienceTag,
   SourceDef,
-  Topic,
 } from "./types";
 
 export async function handleApi(request: Request): Promise<Response> {
@@ -83,6 +81,8 @@ export async function handleApi(request: Request): Promise<Response> {
   if (path === "/api/hide" && request.method === "POST") return hidePost(request);
   if (path === "/api/hide-idea" && request.method === "POST") return hideIdeaPost(request);
   if (path === "/api/today" && request.method === "GET") return todayGet();
+  if (path === "/api/sets" && request.method === "GET") return Response.json({ sets: await readSets() });
+  if (path === "/api/sets" && request.method === "POST") return setsPost(request);
   if (path === "/api/saved" && request.method === "GET") return savedGet();
   if (path === "/api/saved" && request.method === "POST") return savedPost(request);
 
@@ -174,24 +174,22 @@ async function feed(url: URL) {
       recency: (url.searchParams.get("recency") as Recency) || "today",
       customFrom: url.searchParams.get("from") || undefined,
       customTo: url.searchParams.get("to") || undefined,
-      topics: split<Topic>(url.searchParams.get("topics")),
-      tags: split<ScienceTag>(url.searchParams.get("tags")),
+      cats: split<string>(url.searchParams.get("cats")),
       countries: split<Country>(url.searchParams.get("countries")),
       sources: split<string>(url.searchParams.get("sources")),
       unreadOnly: url.searchParams.get("unread") === "1",
       multiOnly: url.searchParams.get("multi") === "1",
       attentionOnly: url.searchParams.get("attention") === "1",
-      mode: (url.searchParams.get("mode") as FeedFilters["mode"]) || null,
       shelf: (url.searchParams.get("shelf") as FeedShelf) === "interests" ? "interests" : "news",
       lane,
       view,
       savedIds: bookmarks.map((item) => item.cardId),
-      interests: split<InterestId>(url.searchParams.get("interests")),
-      interestSubs: split<InterestSub>(url.searchParams.get("subs")),
       query: url.searchParams.get("q") || undefined,
       sort: url.searchParams.get("sort") === "important" ? "important" : "fresh",
     };
-    const matched = await buildCards(filters);
+    const all = await buildCards(filters);
+    const facets = countCategories(all);
+    const matched = filters.cats.length ? all.filter((card) => card.cats.some((id) => filters.cats.includes(id))) : all;
     const offset = Math.max(0, Number(url.searchParams.get("offset") || "0") || 0);
     const limit = Math.min(40, Math.max(1, Number(url.searchParams.get("limit") || "24") || 24));
     const cards = matched.slice(offset, offset + limit).map((card) => ({
@@ -206,6 +204,7 @@ async function feed(url: URL) {
       cards,
       total: articles.length,
       totalCards: matched.length,
+      facets,
       hasMore: offset + cards.length < matched.length,
       hasKey: settings.hasKey,
       pendingTranslation,
@@ -253,6 +252,36 @@ async function translate() {
   }
 }
 
+async function readSets(): Promise<FilterSet[]> {
+  try {
+    return JSON.parse((await getSetting("sets")) || "[]") as FilterSet[];
+  } catch {
+    return [];
+  }
+}
+
+async function setsPost(request: Request) {
+  const body = (await request.json()) as { name?: string; filters?: FeedFilters; remove?: string };
+  let sets = await readSets();
+  if (body.remove) sets = sets.filter((set) => set.id !== body.remove);
+  const name = (body.name || "").trim().slice(0, 30);
+  if (name && body.filters) {
+    if (sets.length >= 30) return Response.json({ error: "Наборов уже достаточно" }, { status: 400 });
+    const list = (value: unknown) =>
+      Array.isArray(value) ? value.filter((item): item is string => typeof item === "string").slice(0, 60) : [];
+    const filters = {
+      ...body.filters,
+      cats: list(body.filters.cats),
+      sources: list(body.filters.sources),
+    };
+    // Saving under an existing name replaces that set.
+    sets = [...sets.filter((set) => set.name !== name), { id: hashId(`${name}-${Date.now()}`), name, filters }];
+  }
+  await setSetting("sets", JSON.stringify(sets));
+  await flush();
+  return Response.json({ sets });
+}
+
 async function hideIdeaPost(request: Request) {
   if (!(await takeLimit("hide-idea", 20, 60_000))) return limitResponse("Подождите немного.");
   const body = (await request.json()) as { title?: string };
@@ -264,14 +293,12 @@ async function todayGet() {
   try {
     const base: FeedFilters = {
       recency: "3days",
-      topics: [],
-      tags: [],
+      cats: [],
       countries: [],
       sources: [],
       unreadOnly: false,
       multiOnly: false,
       attentionOnly: false,
-      mode: null,
       shelf: "news",
       lane: "main",
       view: "feed",

@@ -549,9 +549,18 @@ body:has(.desktop-titlebar) nextjs-portal {
 }
 
 .card-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
   margin-top: 4px;
-  color: var(--primary);
   font-size: 12px;
+}
+
+.card-tags button {
+  border: 0;
+  padding: 2px 0;
+  background: transparent;
+  color: var(--primary);
 }
 
 .card-meta {
@@ -689,6 +698,113 @@ body:has(.desktop-titlebar) nextjs-portal {
   background: transparent;
   color: var(--primary);
   font-weight: 600;
+}
+
+/* ---------- topics and the filter sheet ---------- */
+
+.set-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+span.set-chip button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+}
+
+.sub-row .chip {
+  min-height: 30px;
+  font-size: 13px;
+}
+
+.set-form {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.set-form > button,
+.set-form [data-slot="input"] {
+  height: 40px;
+}
+
+.tree,
+.tree ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.tree ul {
+  margin-left: 16px;
+}
+
+.branch {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.branch-pick,
+.section-toggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 14px;
+  text-align: left;
+}
+
+.branch-pick i,
+.section-toggle i {
+  margin-left: auto;
+  color: var(--muted-ink);
+  font-style: normal;
+  font-size: 13px;
+}
+
+.branch.on .branch-pick {
+  border-color: var(--primary);
+  background: var(--tint);
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.branch-open {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--ink);
+}
+
+.section-toggle {
+  width: 100%;
+  margin-bottom: 8px;
+}
+
+/* On a phone the filter comes up from the bottom, with the feed still visible above it. */
+.sheet-panel {
+  align-self: flex-end;
+  height: 88dvh;
+  border-radius: 20px 20px 0 0;
+  padding-top: 18px;
 }
 
 /* ---------- read today, hiding ---------- */
@@ -1826,6 +1942,11 @@ button.event-card:has(> img) {
 
   .filter-panel {
     width: 420px;
+  }
+
+  .sheet-panel {
+    height: 100%;
+    border-radius: 0;
   }
 
   .event-bar {

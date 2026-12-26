@@ -130,6 +130,8 @@ export interface ArticleRecord {
 }
 
 export interface ClusterCard {
+  /** Taxonomy ids, parents included. */
+  cats: string[];
   id: string;
   title: string;
   titleOriginal: string;
@@ -186,23 +188,20 @@ export interface FeedFilters {
   recency: Recency;
   customFrom?: string;
   customTo?: string;
-  topics: Topic[];
-  tags: ScienceTag[];
   countries: Country[];
   sources: string[];
   unreadOnly: boolean;
   multiOnly: boolean;
   attentionOnly: boolean;
-  mode?: "ukraine" | "laws" | null;
   shelf?: FeedShelf;
   lane?: FeedLane;
   view?: FeedView;
   savedIds?: string[];
   watchKind?: WatchKind | null;
-  interests?: InterestId[];
-  interestSubs?: InterestSub[];
   query?: string;
   sort?: "fresh" | "important";
+  /** Category ids from the taxonomy; a story passes if it is in any of them. */
+  cats: string[];
 }
 
 export interface PublicSettings {
@@ -250,3 +249,6 @@ export interface ChatUsageView {
   remainingContext: number;
   balance?: string;
 }
+
+/** A filter the reader saved under a name. */
+export type FilterSet = { id: string; name: string; filters: FeedFilters };

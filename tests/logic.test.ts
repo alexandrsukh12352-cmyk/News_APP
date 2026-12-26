@@ -6,7 +6,10 @@ import { classify } from "../src/lib/classify";
 import { dedupeEvents, localRange, shareCoordinates, sortEvents, type DayEvent } from "../src/lib/events";
 import { parseDvach, parsePanorama } from "../src/lib/boards";
 import { importance } from "../src/lib/importance";
+import { parseFeed } from "../src/lib/rss";
 import { classifyInterests } from "../src/lib/interests";
+import { categoriesOf, cardLabels, countCategories } from "../src/lib/taxonomy";
+import { activeFilters, EMPTY_FILTERS, feedParams, toggleCategory } from "../src/lib/filters";
 import { buildStory, isMuted } from "../src/lib/mute";
 import { pickToday } from "../src/lib/today";
 import { decodeText } from "../src/lib/net";
@@ -202,4 +205,36 @@ test("a phone is offered only a newer release that has an APK", () => {
   assert.equal(apkUpdate({ tag_name: "v0.10.0", assets: [apk] }, "0.10.0"), null);
   assert.equal(apkUpdate({ tag_name: "v0.10.0", assets: [{ name: "Svodka.exe" }] }, "0.9.0"), null);
   assert.equal(apkUpdate({ tag_name: "v0.10.0", draft: true, assets: [apk] }, "0.9.0"), null);
+});
+
+test("a story gets category, subcategory and sub-subcategory", () => {
+  const cats = categoriesOf("news", "ВСУ нанесли удар беспилотниками по Белгороду");
+  assert.ok(cats.includes("n.war") && cats.includes("n.war.ukraine") && cats.includes("n.war.ukraine.strikes"));
+  assert.deepEqual(categoriesOf("news", "Ударный труд на стройке").filter((id) => id.startsWith("n.war")), []);
+  assert.ok(categoriesOf("interests", "Группа выпустила новый гранж-альбом").includes("i.music.punk.grunge"));
+  assert.deepEqual(categoriesOf("interests", "Сталин велел создать нейросеть", ["humor"]), ["i.humor"]);
+  assert.deepEqual(cardLabels(cats).map((tag) => tag.label).includes("Удары и атаки"), true);
+});
+
+test("a source hint fills the category even without words", () => {
+  assert.deepEqual(categoriesOf("interests", "Land of Talk", ["music"]), ["i.music"]);
+  assert.deepEqual(categoriesOf("interests", "Три интервала", ["data"], ["sql"]), ["i.data", "i.data.sql"]);
+});
+
+test("category choices replace their parents and children, counts include parents", () => {
+  assert.deepEqual(toggleCategory(["n.war"], "n.war.ukraine"), ["n.war.ukraine"]);
+  assert.deepEqual(toggleCategory(["n.war.ukraine", "n.sport"], "n.war"), ["n.sport", "n.war"]);
+  assert.deepEqual(toggleCategory(["n.sport"], "n.sport"), []);
+  assert.deepEqual(countCategories([{ cats: ["n.war"] }, { cats: ["n.war", "n.war.ukraine"] }]), { "n.war": 2, "n.war.ukraine": 1 });
+});
+
+test("filters travel to the feed and show what is on", () => {
+  const filters = { ...EMPTY_FILTERS, cats: ["n.war", "n.sport"], unreadOnly: true };
+  assert.equal(feedParams(filters).get("cats"), "n.war,n.sport");
+  assert.deepEqual(activeFilters(filters, []).map((item) => item.label), ["Война", "Спорт", "Непросмотренные"]);
+});
+
+test("a feed with blank lines before the declaration is still read", () => {
+  const xml = `\n\n<?xml version="1.0"?><rss><channel><item><title>Новость</title><link>/a</link></item></channel></rss>`;
+  assert.equal(parseFeed(xml, "https://example.com/feed/")[0].url, "https://example.com/a");
 });

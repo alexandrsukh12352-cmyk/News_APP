@@ -60,8 +60,9 @@ function parseDate(value: string): string {
   return date.toISOString();
 }
 
-export function parseFeed(xml: string): FeedItem[] {
-  const doc = parser.parse(xml) as Record<string, unknown>;
+export function parseFeed(xml: string, feedUrl = ""): FeedItem[] {
+  // Some sites print blank lines before the XML declaration, which the parser rejects.
+  const doc = parser.parse(xml.trimStart()) as Record<string, unknown>;
   const rss = doc.rss as { channel?: { item?: unknown } } | undefined;
   const channelItems = asArray(rss?.channel?.item as Record<string, unknown> | Record<string, unknown>[]);
   const atom = doc.feed as { entry?: unknown } | undefined;
@@ -87,6 +88,8 @@ export function parseFeed(xml: string): FeedItem[] {
           (linkValue as { "@_href"?: string })["@_href"] || textOf(linkValue);
       }
       if (!url) url = textOf(item.guid) || textOf(item.id);
+      // A link without the site name belongs to the site of the feed.
+      if (url.startsWith("/") && feedUrl) url = new URL(url, feedUrl).toString();
       const title = stripHtml(textOf(item.title));
       const summary = stripHtml(
         textOf(item.description) ||
@@ -122,7 +125,7 @@ export async function loadFeed(url: string, timeoutMs = 6000): Promise<FeedItem[
     ? parsePanorama(result.text)
     : /2ch\.[a-z]+\/\w+\/catalog\.json$/.test(url)
       ? parseDvach(result.text)
-      : parseFeed(result.text);
+      : parseFeed(result.text, result.url);
   if (!items.length) throw new Error("В ленте нет материалов");
   return items;
 }

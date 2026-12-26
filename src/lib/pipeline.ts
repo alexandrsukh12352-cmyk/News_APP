@@ -19,6 +19,7 @@ import { loadFeed } from "./rss";
 import { detectLanguage, hashId } from "./text";
 import { translateToRussian } from "./ai";
 import { importance } from "./importance";
+import { categoriesOf } from "./taxonomy";
 import { isMuted } from "./mute";
 import { hiddenStories, learnHiddenEnabled } from "./taste";
 import type { ArticleRecord, ClusterCard, FeedFilters, InterestId, SourceDef } from "./types";
@@ -279,7 +280,6 @@ export async function buildCards(filters: FeedFilters): Promise<ClusterCard[]> {
     article.modes = marks.modes;
     article.tags = marks.tags;
     article.attention = attentionEnabled && marks.attention;
-    const interestMarks = classifyInterests(title, source?.interests || [], source?.subs || []);
     const shelfName = sourceShelf(source);
     if (filters.view === "bookmarks") {
       if (!filters.savedIds?.includes(article.clusterId) && !filters.savedIds?.includes(article.id)) return false;
@@ -296,27 +296,6 @@ export async function buildCards(filters: FeedFilters): Promise<ClusterCard[]> {
       // General news mentions "history" or "series" all the time; only chosen sources fill the interests.
       if (lane === "main" && shelf === "interests" && shelfName !== "interest" && !source?.interests?.length) return false;
     }
-    if (!savedView && shelf === "interests") {
-      if (lane === "main" && !interestMarks.interests.length) return false;
-      if (
-        filters.interests?.length &&
-        !interestMarks.interests.some((item) => filters.interests?.includes(item))
-      ) {
-        return false;
-      }
-      if (
-        filters.interestSubs?.length &&
-        !interestMarks.subs.some((item) => filters.interestSubs?.includes(item))
-      ) {
-        return false;
-      }
-    }
-    if (!savedView && shelf === "news" && filters.topics.length && !article.topics.some((topic) => filters.topics.includes(topic))) {
-      return false;
-    }
-    if (!savedView && shelf === "news" && filters.tags.length && !marks.tags.some((tag) => filters.tags.includes(tag))) {
-      return false;
-    }
     if (
       !savedView &&
       shelf === "news" &&
@@ -325,7 +304,6 @@ export async function buildCards(filters: FeedFilters): Promise<ClusterCard[]> {
     ) {
       return false;
     }
-    if (!savedView && shelf === "news" && filters.mode && !marks.modes.includes(filters.mode)) return false;
     if (filters.query) {
       const hay = `${article.title} ${article.titleRu || ""} ${article.summary}`.toLowerCase();
       if (!hay.includes(filters.query.toLowerCase())) return false;
@@ -365,17 +343,28 @@ export async function buildCards(filters: FeedFilters): Promise<ClusterCard[]> {
         }),
       ),
     ] as InterestId[];
-    const tagRank = ["theory", "ai", "space", "medicine", "physics", "biology", "industry", "engineering"];
-    const tags = [
+    const tags = [...new Set(members.flatMap((item) => item.tags || []))];
+    const cats = [
       ...new Set(
-        members.flatMap((item) => item.tags || []),
+        members.flatMap((item) => {
+          const itemSource = sourceMap.get(item.sourceId);
+          return categoriesOf(
+            shelf,
+            `${item.titleRu || item.title} ${item.summaryRu || item.summary}`,
+            itemSource?.interests,
+            itemSource?.subs,
+          );
+        }),
       ),
-    ].sort((a, b) => tagRank.indexOf(a) - tagRank.indexOf(b));
+    ];
+    // The interests shelf shows only stories that belong somewhere.
+    if (shelf === "interests" && lane === "main" && !savedView && !cats.length) continue;
     const sources = [
       ...new Map(members.map((item) => [item.sourceId, { id: item.sourceId, name: item.sourceName }])).values(),
     ];
     cards.push({
       id,
+      cats,
       title: lead.titleRu || lead.title,
       titleOriginal: lead.title,
       summary: lead.summaryRu || lead.summary,
