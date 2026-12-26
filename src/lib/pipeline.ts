@@ -19,6 +19,7 @@ import { loadFeed } from "./rss";
 import { detectLanguage, hashId } from "./text";
 import { translateToRussian } from "./ai";
 import { importance } from "./importance";
+import { isMetal } from "./metal";
 import { categoriesOf } from "./taxonomy";
 import { isMuted } from "./mute";
 import { hiddenStories, learnHiddenEnabled } from "./taste";
@@ -357,6 +358,11 @@ export async function buildCards(filters: FeedFilters): Promise<ClusterCard[]> {
         }),
       ),
     ];
+    const aboutMusic =
+      cats.includes("i.music") || members.some((item) => sourceMap.get(item.sourceId)?.interests?.includes("music"));
+    const words = members.map((item) => `${item.title} ${item.titleRu || ""} ${item.summaryRu || item.summary}`).join(" ");
+    // A bookmarked story stays readable: the reader saved it by hand.
+    if (filters.view !== "bookmarks" && isMetal(words, aboutMusic)) continue;
     // The interests shelf shows only stories that belong somewhere.
     if (shelf === "interests" && lane === "main" && !savedView && !cats.length) continue;
     const sources = [

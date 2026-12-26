@@ -99,10 +99,6 @@ const INTERESTS_TREE: Tree[] = [
       ["Шугейз и дрим-поп", "shoegaze", "shoegaze шугейз dream_pop dreampop"],
       ["Инди-рок", "indie", "инди indie"],
     ]],
-    ["Метал", "metal", "метал metal doom sludge", [
-      ["Блэк и дум", "blackdoom", "black_metal блэк doom dsbm sludge"],
-      ["Дэт и ню", "deathnu", "death_metal дэт nu_metal ню-метал metalcore"],
-    ]],
     ["Российская сцена", "local", ""],
     ["Что происходит", "kinds", "альбом релиз интервью тур концерт топ лучшие review interview tour", [
       ["Новые релизы", "releases", "релиз новый_альбом сингл announce release new_album single ep_ review"],

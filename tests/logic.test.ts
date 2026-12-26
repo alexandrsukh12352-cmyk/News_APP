@@ -10,6 +10,7 @@ import { parseFeed } from "../src/lib/rss";
 import { classifyInterests } from "../src/lib/interests";
 import { categoriesOf, cardLabels, countCategories } from "../src/lib/taxonomy";
 import { activeFilters, EMPTY_FILTERS, feedParams, toggleCategory } from "../src/lib/filters";
+import { isMetal } from "../src/lib/metal";
 import { buildStory, isMuted } from "../src/lib/mute";
 import { pickToday } from "../src/lib/today";
 import { decodeText } from "../src/lib/net";
@@ -243,4 +244,13 @@ test("Google News headlines lose the site name, Russian scene gets its own place
   const xml = `<rss><channel><item><title>Новый альбом - Горький Медиа</title><link>https://example.com/a</link><source url="https://gorky.media">Горький Медиа</source></item></channel></rss>`;
   assert.equal(parseFeed(xml)[0].title, "Новый альбом");
   assert.ok(categoriesOf("interests", "Концерт в Чите", ["music"], ["local"]).includes("i.music.local"));
+});
+
+test("metal music is dropped, metal as a material is not", () => {
+  for (const title of ["BLACK METAL THREAD #161", "Nu Metal Thread 2026", "DSBM THREAD", "Новый альбом метал-группы", "Фестиваль металкора"]) {
+    assert.equal(isMetal(title, true), true, title);
+  }
+  assert.equal(isMetal("Цены на металл выросли на бирже", false), false);
+  assert.equal(isMetal("День металлурга отметили концертом", true), false);
+  assert.equal(isMetal("Панк-группа выпустила альбом", true), false);
 });
